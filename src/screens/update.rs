@@ -58,7 +58,7 @@ pub fn preview(csv: &Csv, tag_column: &str, update_column: &str, single_value: b
     );
     let mut per_file: BTreeMap<&str, Vec<(usize, &str, &str)>> = BTreeMap::new();
     let mut preview = Preview::default();
-    for (i, row) in csv.rows.iter().enumerate() {
+    for (i, row) in csv.readable_rows() {
         let new = csv.cell(row, update);
         if new.is_empty() {
             continue;
@@ -257,11 +257,7 @@ impl UpdateForm {
         if dry_run {
             args.push("--dry-run".into());
         }
-        args.extend([
-            "--progress".into(),
-            "json".into(),
-            csv.to_string_lossy().into(),
-        ]);
+        args.push(csv.to_string_lossy().into());
         args
     }
 
@@ -355,7 +351,6 @@ impl UpdateForm {
             (_, _, "datetime") => args.push("--datetime".into()),
             (_, _, kind) => args.extend(["-t".into(), kind.into()]),
         }
-        args.extend(["--progress".into(), "json".into()]);
         args.extend(csv.as_ref().map(|p| p.to_string_lossy().into_owned()));
         let preview = self.preview();
         let ready = match (&csv, &self.table) {
@@ -913,6 +908,7 @@ impl UpdateForm {
 fn dry_run(program: &Path, args: &[String], cwd: &Path) -> WriteCheck {
     use crate::runner::Event;
     let output = match crate::runner::background_command(program)
+        .args(["--progress", "json"])
         .args(args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())
@@ -973,6 +969,13 @@ mod tests {
             .map(|r| r.map(String::from).to_vec())
             .collect(),
         };
+        let mut csv = csv;
+        csv.header.push("read_status".into());
+        csv.rows.push(
+            ["bad.xmp", "Fox", "Changed", "failed"]
+                .map(String::from)
+                .to_vec(),
+        );
         let p = preview(&csv, "species", "xmp_update", false);
         assert_eq!((p.files, p.conflict_files), (3, 1));
         let fox = p.changes.iter().find(|c| c.new == "Red fox").unwrap();
