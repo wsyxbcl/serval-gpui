@@ -42,6 +42,7 @@ impl TagTable {
                 .position(|h| h.trim_start_matches('\u{feff}') == name)
         };
         let camtrap_dp = column("eventStart").is_some() && column("deploymentID").is_some();
+        let read_status = column("read_status");
         let event_id = column("event_id");
         let rating = column("rating");
         let (path, time, species, individual) = if camtrap_dp {
@@ -65,6 +66,9 @@ impl TagTable {
         let mut records = Vec::new();
         for row in reader.records() {
             let row = row.map_err(read_error)?;
+            if read_status.and_then(|i| row.get(i)) == Some("failed") {
+                continue;
+            }
             let cell =
                 |i: Option<usize>| i.and_then(|i| row.get(i)).unwrap_or("").trim().to_string();
             records.push(Record {
@@ -253,6 +257,14 @@ impl Csv {
             .collect::<Result<_, _>>()
             .map_err(read_error)?;
         Ok(Csv { header, rows })
+    }
+
+    pub fn readable_rows(&self) -> impl Iterator<Item = (usize, &Vec<String>)> {
+        let status = self.column("read_status");
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(move |(_, row)| self.cell(row, status) != "failed")
     }
 
     pub fn column(&self, name: &str) -> Option<usize> {

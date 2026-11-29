@@ -499,9 +499,15 @@ fn preview_list(path: &Path) -> Result<Found, String> {
 }
 
 fn count_list<R: std::io::Read>(mut reader: csv::Reader<R>, base: &Path) -> Result<Found, String> {
-    let column = reader
-        .headers()
-        .map_err(|err| err.to_string())?
+    let headers = reader.headers().map_err(|err| err.to_string())?;
+    let mut seen = HashSet::new();
+    if let Some(name) = headers.iter().find(|name| !seen.insert(*name)) {
+        return Err(format!(
+            "{}: {name}",
+            t("清单列名重复", "Duplicate list column")
+        ));
+    }
+    let column = headers
         .iter()
         .position(|name| name == "path")
         .ok_or_else(|| t("清单缺少 path 列", "the list needs a path column").to_string())?;
@@ -511,7 +517,7 @@ fn count_list<R: std::io::Read>(mut reader: csv::Reader<R>, base: &Path) -> Resu
         let record = record.map_err(|err| err.to_string())?;
         rows += 1;
         let file = record.get(column).unwrap_or_default();
-        if file.is_empty() {
+        if file.trim().is_empty() {
             return Err(format!(
                 "{} {}",
                 t("path 为空，行号", "empty path at row"),
@@ -550,7 +556,13 @@ mod list_tests {
 
     #[test]
     fn rejects_lists_without_file_paths() {
-        for input in ["species\ncat\n", "path\n", "species,path\ncat,\n"] {
+        for input in [
+            "species\ncat\n",
+            "path\n",
+            "species,path\ncat,\n",
+            "path\n   \n",
+            "path,path\na,b\n",
+        ] {
             assert!(
                 count_list(csv::Reader::from_reader(input.as_bytes()), Path::new(".")).is_err()
             );

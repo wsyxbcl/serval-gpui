@@ -69,6 +69,7 @@ pub struct ExtractForm {
     show_all: bool,
     level: Option<usize>,
     keep_dirs: Option<usize>,
+    media_keep_dirs: Option<usize>,
     species_folders: bool,
     rename: bool,
     custom_output: Option<PathBuf>,
@@ -113,6 +114,7 @@ impl ExtractForm {
             show_all: false,
             level: None,
             keep_dirs: None,
+            media_keep_dirs: None,
             species_folders: false,
             rename: false,
             custom_output: None,
@@ -1026,14 +1028,18 @@ impl Render for ExtractForm {
                                 let this = cx.entity().downgrade();
                                 move |index, _, cx| {
                                     let _ = this.update(cx, |this, cx| {
-                                        this.unit =
+                                        let next =
                                             [Unit::Media, Unit::SpeciesEvents, Unit::EventIds]
                                                 [index];
+                                        if this.unit == Unit::Media && next != Unit::Media {
+                                            this.media_keep_dirs = this.keep_dirs;
+                                            this.keep_dirs = Some(0);
+                                        } else if this.unit != Unit::Media && next == Unit::Media {
+                                            this.keep_dirs = this.media_keep_dirs;
+                                        }
+                                        this.unit = next;
                                         this.rating = 0;
                                         this.selected.clear();
-                                        if this.unit != Unit::Media {
-                                            this.keep_dirs = Some(0);
-                                        }
                                         this.refresh(cx);
                                     });
                                 }

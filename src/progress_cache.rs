@@ -81,6 +81,7 @@ impl Drop for TaskLock {
 }
 
 struct Task {
+    canonical: PathBuf,
     root: PathBuf,
     dir: PathBuf,
 }
@@ -99,9 +100,31 @@ impl Task {
             (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
         });
         Ok(Self {
-            root,
+            root: Self::root_for_table(&root),
+            canonical: root,
             dir: base.join(format!("task-v1-{key:016x}")),
         })
+    }
+
+    // Keep the canonical path for the cache identity. Give CSV consumers an ordinary
+    // drive or UNC path when Windows can resolve it back to exactly the same directory.
+    fn root_for_table(root: &Path) -> PathBuf {
+        #[cfg(windows)]
+        if let Some(verbatim) = root.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+            let candidate = if let Some(share) = verbatim.strip_prefix(r"UNC\") {
+                Some(PathBuf::from(format!(r"\\{share}")))
+            } else if verbatim.as_bytes().get(1..3) == Some(b":\\") {
+                Some(PathBuf::from(verbatim))
+            } else {
+                None
+            };
+            if let Some(path) = candidate
+                && fs::canonicalize(&path).is_ok_and(|resolved| resolved == root)
+            {
+                return path;
+            }
+        }
+        root.to_owned()
     }
 
     fn lock(&self) -> io::Result<TaskLock> {
@@ -124,7 +147,7 @@ impl Task {
         let lock = TaskLock(lock);
         let owner = self.dir.join("source");
         match fs::read(&owner) {
-            Ok(bytes) if bytes == utf8(&self.root)?.as_bytes() => (),
+            Ok(bytes) if bytes == utf8(&self.canonical)?.as_bytes() => (),
             Ok(_) => return Err(io::Error::other("Progress cache belongs to another folder")),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 // A crashed first visit may have left only the lock. Never adopt other contents.
@@ -134,7 +157,7 @@ impl Task {
                     }
                 }
                 let mut file = File::create_new(owner)?;
-                file.write_all(utf8(&self.root)?.as_bytes())?;
+                file.write_all(utf8(&self.canonical)?.as_bytes())?;
                 file.sync_all()?;
             }
             Err(e) => return Err(e),
@@ -283,6 +306,7 @@ fn observe(
         let line = match line {
             Ok(line) => line,
             Err(e) => {
+                let _ = child.kill();
                 failure = Some(e.to_string());
                 break;
             }
@@ -529,7 +553,7 @@ pub fn refresh_with_progress(
     root: &Path,
     program: &Path,
     mut reading: impl FnMut(usize),
-) -> Result<Snapshot, String> {
+) -> Result<(PathBuf, Snapshot), String> {
     let base = cache_base()?;
     Task::new(root, &base)
         .and_then(|task| {
@@ -537,6 +561,7 @@ pub fn refresh_with_progress(
                 reading(paths.len());
                 observe(program, root, paths, stage)
             })
+            .map(|snapshot| (task.root, snapshot))
         })
         .map_err(|e| e.to_string())
 }
@@ -564,6 +589,77 @@ pub fn clear(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_snapshot_merges_with_failed_reads_and_retries() {
+        let dir = std::env::temp_dir().join(format!("waxbill-legacy-{}", std::process::id()));
+        let root = dir.join("task");
+        fs::create_dir_all(&root).unwrap();
+        let task = Task::new(&root, &dir.join("cache")).unwrap();
+        let old = task.root.join("old.jpg.xmp");
+        fs::write(&old, "Fox").unwrap();
+        let base_header = "path,filename,media_type,datetime,latitude,longitude,species,individual,count,sex,bodypart,rating,custom,xmp_update,xmp_update_datetime";
+        let legacy = refresh_task(&task, |_, _, stage| {
+            let table = stage.join("old.csv");
+            fs::write(
+                &table,
+                format!("{base_header}\n{},,,,,,Fox,,,,,,,,\n", utf8(&old)?),
+            )?;
+            Ok(Observation {
+                table,
+                failed: BTreeSet::new(),
+            })
+        })
+        .unwrap();
+        // Recreate the published table from before read_status existed, retaining its real index.
+        fs::write(
+            &legacy.table,
+            format!("{base_header}\n{},,,,,,Fox,,,,,,,,\n", old.display()),
+        )
+        .unwrap();
+        let bad = task.root.join("bad.jpg.xmp");
+        let good = task.root.join("good.jpg.xmp");
+        fs::write(&bad, "").unwrap();
+        fs::write(&good, "").unwrap();
+        let scan = |broken| {
+            refresh_task(&task, |_, paths, stage| {
+                let table = stage.join("new.csv");
+                let mut out = csv::Writer::from_path(&table)?;
+                out.write_record(base_header.split(',').chain(["read_status", "read_error"]))?;
+                let mut failed = BTreeSet::new();
+                for &path in paths {
+                    let mut row = [""; 17];
+                    row[0] = utf8(path)?;
+                    row[15] = "succeeded";
+                    if broken && path == &bad {
+                        failed.insert(path.clone());
+                        row[15] = "failed";
+                        row[16] = "invalid XMP";
+                    }
+                    out.write_record(row)?;
+                }
+                out.flush()?;
+                Ok(Observation { table, failed })
+            })
+            .unwrap()
+        };
+        let partial = scan(true);
+        assert_eq!((partial.changed, partial.failed), (1, 1));
+        let mut csv = csv::Reader::from_path(partial.table).unwrap();
+        assert_eq!(csv.headers().unwrap().len(), 17);
+        let rows = csv.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| &r[15] == "succeeded"));
+        assert_eq!(scan(true).failed, 1);
+        let repaired = scan(false);
+        assert_eq!((repaired.changed, repaired.failed), (1, 0));
+        fs::write(&bad, "damaged again").unwrap();
+        assert_eq!(scan(true).failed, 1);
+        fs::remove_file(&bad).unwrap();
+        let deleted = scan(true);
+        assert_eq!((deleted.removed, deleted.failed), (1, 0));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn refresh_replaces_complete_file_rows_and_keeps_good_snapshot_on_failure() {
         let dir = std::env::temp_dir().join(format!(

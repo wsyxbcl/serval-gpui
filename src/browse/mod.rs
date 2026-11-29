@@ -109,7 +109,7 @@ impl Browse {
         self.records = match &self.table {
             Some(Ok(csv)) => {
                 let column = csv.column("path");
-                let level = detect_level(csv.rows.iter().map(|r| csv.cell(r, column)));
+                let level = detect_level(csv.readable_rows().map(|(_, r)| csv.cell(r, column)));
                 Records::from_csv(csv, level)
             }
             _ => Records { all: Vec::new() },

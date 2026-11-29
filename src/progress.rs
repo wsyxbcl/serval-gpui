@@ -157,11 +157,6 @@ impl Progress {
         if self.busy {
             return;
         }
-        if self.root.as_ref() != Some(&root) {
-            self.results = None;
-            self.expanded.clear();
-        }
-        self.root = Some(root.clone());
         let Some(program) = self.program.clone() else {
             self.error = Some(
                 t(
@@ -180,8 +175,7 @@ impl Progress {
         let (sender, receiver) = mpsc::channel();
         let displayed = self.results.as_ref().map(|r| r.table.clone());
         let worker = cx.background_executor().spawn(async move {
-            let root = std::fs::canonicalize(&root).map_err(|e| e.to_string())?;
-            let snapshot = progress_cache::refresh_with_progress(&root, &program, |n| {
+            let (root, snapshot) = progress_cache::refresh_with_progress(&root, &program, |n| {
                 let _ = sender.send(n);
             })?;
             if displayed.as_ref() == Some(&snapshot.table) {
@@ -217,7 +211,13 @@ impl Progress {
             let _ = this.update(cx, |view, cx| {
                 view.busy = false;
                 match result {
-                    Ok((Some(value), _)) => view.results = Some(value),
+                    Ok((Some(value), _)) => {
+                        if view.root.as_ref() != Some(&value.root) {
+                            view.expanded.clear();
+                        }
+                        view.root = Some(value.root.clone());
+                        view.results = Some(value);
+                    }
                     Ok((None, time)) => {
                         if let Some(data) = &mut view.results {
                             data.changed = 0;
