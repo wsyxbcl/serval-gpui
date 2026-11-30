@@ -1,8 +1,6 @@
 name: release
 
-# Release builds for Windows, Linux and macOS: one archive per platform with the waxbill binary, README,
-# LICENSE and NOTICE. On a v* tag the archives are also attached to a draft GitHub Release; run by hand, they
-# are workflow artifacts only. Serval is released separately (its own repository).
+# Each desktop archive includes the matching Serval CLI. Tags produce draft releases.
 
 on:
   workflow_dispatch:
@@ -13,6 +11,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   BIN_NAME: waxbill
+  SERVAL_REV: ed5b2f6a8f48e4b8f16731a2b10de6d31a3f833d # v0.8.3-rc.1
+  SERVAL_VERSION: 0.8.3-rc.1
 
 jobs:
   build:
@@ -35,6 +35,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check out the paired Serval source
+        uses: actions/checkout@v4
+        with:
+          repository: wsyxbcl/Serval
+          ref: ${{ env.SERVAL_REV }}
+          path: companion
+          persist-credentials: false
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -60,35 +68,65 @@ jobs:
       - name: Build
         run: cargo build --locked --release --target ${{ matrix.target }}
 
+      - name: Build the paired CLI
+        working-directory: companion
+        run: cargo build --locked --profile release-lto --bin serval --jobs 2 --target ${{ matrix.target }}
+
+      - name: Name the archive
+        shell: bash
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | python -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          echo "PACKAGE_NAME=waxbill-v${version}-${{ matrix.target }}" >> "$GITHUB_ENV"
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $name = "${{ env.BIN_NAME }}-${{ github.ref_name }}-${{ matrix.target }}"
+          $name = $env:PACKAGE_NAME
           $staging = Join-Path $env:RUNNER_TEMP $name
           New-Item -ItemType Directory -Path $staging | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ env.BIN_NAME }}.exe" $staging
           foreach ($doc in "README.md", "LICENSE", "NOTICE") { if (Test-Path $doc) { Copy-Item $doc $staging } }
+          Copy-Item "companion/target/${{ matrix.target }}/release-lto/serval.exe" $staging
+          Copy-Item companion/LICENSE (Join-Path $staging LICENSE-Serval)
           Compress-Archive -Path "$staging/*" -DestinationPath "$name.zip"
+          $verify = Join-Path $env:RUNNER_TEMP verify
+          Expand-Archive "$name.zip" $verify
+          $cli = Join-Path $verify serval.exe
+          if (!(Test-Path (Join-Path $verify waxbill.exe))) { throw "Missing Waxbill" }
+          if ((& $cli --version) -cne "Serval $env:SERVAL_VERSION" -or $LASTEXITCODE -ne 0) { throw "Unexpected Serval version" }
+          $helpText = & $cli observe --help
+          if ($LASTEXITCODE -ne 0 -or !($helpText -match '--files-from')) { throw "Missing CSV manifest support" }
           "ASSET=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Package (Linux and macOS)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          name="${BIN_NAME}-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="$PACKAGE_NAME"
           staging="${RUNNER_TEMP}/${name}"
           mkdir -p "${staging}"
           cp "target/${{ matrix.target }}/release/${BIN_NAME}" "${staging}/"
-          chmod +x "${staging}/${BIN_NAME}"
+          cp "companion/target/${{ matrix.target }}/release-lto/serval" "$staging/"
+          cp companion/LICENSE "$staging/LICENSE-Serval"
+          chmod 755 "$staging/$BIN_NAME" "$staging/serval"
+          verify="$RUNNER_TEMP/verify"
+          mkdir -p "$verify"
           for doc in README.md LICENSE NOTICE; do [ -f "$doc" ] && cp "$doc" "${staging}/"; done
           if [ "${RUNNER_OS}" = "macOS" ]; then
             ditto -c -k --sequesterRsrc --keepParent "${staging}" "${name}.zip"
+            ditto -x -k "${name}.zip" "$verify"
             echo "ASSET=${name}.zip" >> "${GITHUB_ENV}"
           else
             tar -C "${RUNNER_TEMP}" -czf "${name}.tar.gz" "${name}"
+            tar -C "$verify" -xzf "${name}.tar.gz"
             echo "ASSET=${name}.tar.gz" >> "${GITHUB_ENV}"
           fi
+          test -x "$verify/$name/waxbill"
+          cli="$verify/$name/serval"
+          test "$("$cli" --version)" = "Serval $SERVAL_VERSION"
+          "$cli" observe --help > "$verify/help.txt"
+          grep -q -- --files-from "$verify/help.txt"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
