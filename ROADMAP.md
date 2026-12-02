@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [ ] Qualify embedded-only JPEG and MP4 redaction on original camera samples and expose per-deployment photo/video export controls.
+
 ### Completed
 - [x] Created initial project specification and working plan.
 - [x] Defined v1 direction: thin GUI wrapper over the existing `serval` CLI.
