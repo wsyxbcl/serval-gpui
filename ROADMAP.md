@@ -13,6 +13,7 @@ Rules:
 
 ## Agent Work
 
+- [x] Tools → Media redaction exports JPEG copies with capture-time selection, UVL7 mask and bottom crop, and previews the chosen picture operation.
 - [ ] Qualify embedded-only JPEG and MP4 redaction on original camera samples and expose per-deployment photo/video export controls.
 - PR #1 review: align failed-row handling and manifest validation with Serval, retain the displayed task on failed refresh, preserve media folder selection and use interoperable Windows paths.
 

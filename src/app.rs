@@ -55,6 +55,7 @@ pub const DESIGN_STATES: &[&str] = &[
     "settings-unsupported",
     "capture-ready",
     "volunteer-progress",
+    "media-redaction",
     "extract-events",
     "extract-from-data",
     "extract-keep-dirs",
@@ -82,6 +83,7 @@ pub struct Waxbill {
     /// Screens that are only paths, checkboxes and choices.
     simple: HashMap<ScreenId, Entity<SimpleForm>>,
     translate: Entity<TranslateForm>,
+    redaction: Entity<crate::redaction_screen::Redaction>,
     pub(crate) progress: Entity<crate::progress::Progress>,
     browse: Entity<crate::browse::Browse>,
     update: Entity<UpdateForm>,
@@ -172,6 +174,7 @@ impl Waxbill {
             simple,
             translate,
             browse,
+            redaction: cx.new(|_| Default::default()),
             progress: cx.new(|_| Default::default()),
             update,
             conflict_choice: 0,
@@ -207,6 +210,7 @@ impl Waxbill {
             version: version.into(),
         };
         match design_state {
+            Some("media-redaction") => app.screen = ScreenId::Redaction,
             Some(state @ ("volunteer-progress" | "extract-events")) => {
                 let path = launch.open.unwrap_or_else(|| {
                     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1099,7 +1103,19 @@ impl Waxbill {
     fn render_screen(&self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens().clone();
         let form = self.form();
-        let content = if self.screen == ScreenId::Progress {
+        let content = if self.screen == ScreenId::Redaction {
+            v_flex()
+                .gap(tokens.px("space-5"))
+                .child(self.render_heading(
+                    t(
+                        "导出已清理内嵌元数据的 JPEG 副本。",
+                        "Export JPEG copies with cleaned embedded metadata.",
+                    ),
+                    false,
+                    cx,
+                ))
+                .child(self.redaction.clone())
+        } else if self.screen == ScreenId::Progress {
             v_flex()
                 .gap(tokens.px("space-5"))
                 .child(self.render_heading(

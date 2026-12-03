@@ -8,7 +8,15 @@ use super::jpeg::clean_segments;
 /// Preserve display orientation, and optionally the original capture timestamp.
 /// The caller selects this path only for an export that omits embedded XMP.
 pub fn keep_capture_exif(input: &[u8], keep_time: bool) -> io::Result<Vec<u8>> {
-    let mut clean = clean_segments(input)?;
+    restore_capture_exif(input, clean_segments(input)?, keep_time, false)
+}
+
+pub(super) fn restore_capture_exif(
+    input: &[u8],
+    mut clean: Vec<u8>,
+    keep_time: bool,
+    oriented: bool,
+) -> io::Result<Vec<u8>> {
     let metadata = match Reader::new()
         .continue_on_error(true)
         .read_from_container(&mut Cursor::new(input))
@@ -45,7 +53,9 @@ pub fn keep_capture_exif(input: &[u8], keep_time: bool) -> io::Result<Vec<u8>> {
                 "Invalid EXIF orientation",
             ));
         }
-        fields.push(field);
+        if !oriented {
+            fields.push(field);
+        }
     }
     if keep_time {
         for tag in [

@@ -13,6 +13,7 @@ mod log;
 mod output;
 mod progress;
 mod progress_cache;
+mod redaction_screen;
 mod repair;
 mod results;
 mod run;

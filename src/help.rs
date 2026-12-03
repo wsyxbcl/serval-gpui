@@ -29,7 +29,7 @@ fn text(screen: ScreenId) -> Option<&'static str> {
         Align => include_str!("../help/zh/align.md"),
         XmpRemove => include_str!("../help/zh/xmp_remove.md"),
         Translate => include_str!("../help/zh/translate.md"),
-        Settings => return None,
+        Settings | Redaction => return None,
     })
 }
 
@@ -48,7 +48,7 @@ fn commands(screen: ScreenId) -> &'static [&'static [&'static str]] {
         Align => &[&["align"]],
         XmpRemove => &[&["xmp", "remove"]],
         Translate => &[&["translate"]],
-        Settings => &[],
+        Settings | Redaction => &[],
     }
 }
 

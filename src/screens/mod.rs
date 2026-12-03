@@ -19,6 +19,7 @@ pub enum ScreenId {
     XmpInit,
     Browse,
     Progress,
+    Redaction,
     Observe,
     Capture,
     Translate,
@@ -38,17 +39,21 @@ pub fn groups() -> [(&'static str, &'static [ScreenId]); 5] {
         (t("元数据", "Metadata"), &[XmpInit, XmpUpdate, XmpSync]),
         (t("文件导出", "Export"), &[Extract, XmpCopy]),
         (t("数据整理", "Data wrangling"), &[Rename, Align]),
-        (t("工具", "Tools"), &[Progress, XmpRemove, Translate]),
+        (
+            t("工具", "Tools"),
+            &[Progress, Redaction, XmpRemove, Translate],
+        ),
     ]
 }
 
 impl ScreenId {
-    const ALL: [ScreenId; 14] = [
+    const ALL: [ScreenId; 15] = [
         ScreenId::Rename,
         ScreenId::Align,
         ScreenId::XmpInit,
         ScreenId::Browse,
         ScreenId::Progress,
+        ScreenId::Redaction,
         ScreenId::Observe,
         ScreenId::Capture,
         ScreenId::Translate,
@@ -71,6 +76,7 @@ impl ScreenId {
             Rename => t("重命名", "Rename"),
             Align => t("路径对齐", "Align paths"),
             XmpInit => t("XMP 初始化", "Initialise XMP"),
+            Redaction => t("媒体脱敏", "Media redaction"),
             Progress => t("标注进度", "Labeling progress"),
             Browse => t("查看媒体", "View media"),
             Observe => t("标签读取", "Read tags"),
@@ -91,6 +97,7 @@ impl ScreenId {
             Rename => IconName::Pencil,
             Align => IconName::ArrowRightLeft,
             XmpInit => IconName::Plus,
+            Redaction => IconName::Pencil,
             Progress => IconName::ScanSearch,
             Browse => IconName::LayoutGrid,
             Observe => IconName::ScanSearch,

@@ -31,7 +31,8 @@ Commands grouped by kind of work. Labels are the task, not the CLI name:
 | | 路径对齐 Align paths | `align` |
 | 工具 Tools | XMP 删除 Remove XMP | `xmp remove` |
 | | 物种名替换 Translate species | `translate` |
-| | (later) 数据脱敏 Anonymise data, 添加水印 Watermark, Agent | — |
+| | 媒体脱敏 Media redaction | Local JPEG export with optional capture time, sample preview, bottom crop and UVL7 coordinate mask |
+| | (later) 添加水印 Watermark, Agent | — |
 | (bottom) | 设置 Settings | |
 
 - Order and names from the 2026-10-14 review. The groups scroll on a short window; Settings stays at the bottom.
