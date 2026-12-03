@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 kamadak-exif = "0.6.2"
+roxmltree = "0.21"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

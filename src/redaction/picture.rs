@@ -1,15 +1,12 @@
 //! Picture coordinates refer to the display-oriented image.
-use super::{
-    capture_exif::keep_capture_exif,
-    geometry::{crop_rows, mask_interval},
-};
+use super::geometry::{crop_rows, mask_interval};
 use image::{
     DynamicImage, ImageDecoder, ImageEncoder,
     codecs::jpeg::{JpegDecoder, JpegEncoder},
 };
 use std::io::{self, Cursor};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Picture {
     #[default]
     Unchanged,
@@ -25,9 +22,27 @@ pub enum Picture {
     },
 }
 
-pub fn export_jpeg(input: &[u8], keep_time: bool, picture: Picture) -> io::Result<Vec<u8>> {
+pub fn export_jpeg(
+    input: &[u8],
+    metadata: super::labels::Metadata,
+    picture: Picture,
+) -> io::Result<Vec<u8>> {
+    let mut out = export_pixels(input, metadata, picture)?;
+    super::labels::restore(input, &mut out, metadata, picture != Picture::Unchanged)?;
+    Ok(out)
+}
+
+fn export_pixels(
+    input: &[u8],
+    policy: super::labels::Metadata,
+    picture: Picture,
+) -> io::Result<Vec<u8>> {
     if matches!(picture, Picture::Unchanged) {
-        return keep_capture_exif(input, keep_time);
+        let clean = super::jpeg::filter_segments(
+            input,
+            policy.advanced && !policy.remove_comments && !policy.remove_gps,
+        )?;
+        return super::capture_exif::restore_capture_exif(input, clean, policy, false);
     }
     let mut decoder = JpegDecoder::new(Cursor::new(input)).map_err(io::Error::other)?;
     let icc = decoder.icc_profile().map_err(io::Error::other)?;
@@ -65,5 +80,69 @@ pub fn export_jpeg(input: &[u8], keep_time: bool, picture: Picture) -> io::Resul
         encoder.set_icc_profile(icc).map_err(io::Error::other)?;
     }
     encoder.encode_image(&rgb).map_err(io::Error::other)?;
-    super::capture_exif::restore_capture_exif(input, output, keep_time, true)
+    super::capture_exif::restore_capture_exif(input, output, policy, true)
+}
+
+/// A deployment is identified by its complete source directory. A narrower
+/// directory can override a mixed-camera deployment without affecting siblings.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Templates {
+    pub default: Picture,
+    pub groups: Vec<GroupTemplate>,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct GroupTemplate {
+    pub folder: std::path::PathBuf,
+    pub video: bool,
+    pub picture: Picture,
+}
+impl Templates {
+    pub fn picture_for(&self, file: &std::path::Path) -> Picture {
+        self.groups
+            .iter()
+            .filter(|g| g.video == super::video::is_video(file) && file.starts_with(&g.folder))
+            .max_by_key(|g| g.folder.components().count())
+            .map_or(self.default, |g| g.picture)
+    }
+    pub fn set_group(&mut self, folder: std::path::PathBuf, video: bool, picture: Picture) {
+        self.groups
+            .retain(|g| g.folder != folder || g.video != video);
+        self.groups.push(GroupTemplate {
+            folder,
+            video,
+            picture,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    #[test]
+    fn nested_deployment_and_media_type_select_the_most_specific_rule() {
+        let mut t = Templates::default();
+        let cut = Picture::Crop {
+            top: 0,
+            bottom: 300,
+        };
+        let mask = Picture::Mask {
+            left: 10,
+            top: 20,
+            right: 30,
+            bottom: 40,
+        };
+        t.set_group("task/A".into(), true, cut);
+        t.set_group("task/A/night".into(), true, mask);
+        assert_eq!(t.picture_for(Path::new("task/A/night/1.MP4")), mask);
+        assert_eq!(
+            t.picture_for(Path::new("task/A/night/1.jpg")),
+            Picture::Unchanged
+        );
+        assert_eq!(
+            t.picture_for(Path::new("task/AA/video.mp4")),
+            Picture::Unchanged
+        );
+        assert_eq!(t.picture_for(Path::new("task/A/day/video.mp4")), cut);
+    }
 }

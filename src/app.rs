@@ -174,7 +174,7 @@ impl Waxbill {
             simple,
             translate,
             browse,
-            redaction: cx.new(|_| Default::default()),
+            redaction: cx.new(|cx| crate::redaction_screen::Redaction::new(window, cx)),
             progress: cx.new(|_| Default::default()),
             update,
             conflict_choice: 0,
@@ -1108,8 +1108,8 @@ impl Waxbill {
                 .gap(tokens.px("space-5"))
                 .child(self.render_heading(
                     t(
-                        "导出已清理内嵌元数据的 JPEG 副本。",
-                        "Export JPEG copies with cleaned embedded metadata.",
+                        "导出已清理内嵌元数据的 JPEG 和 MP4 副本。",
+                        "Export JPEG and MP4 copies with cleaned embedded metadata.",
                     ),
                     false,
                     cx,

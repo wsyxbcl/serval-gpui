@@ -1,5 +1,6 @@
 //! Export JPEG sharing copies into a separate, user-selected directory.
-use super::picture::{Picture, export_jpeg};
+use super::picture::{Templates, export_jpeg};
+use super::video::{self, Tools};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -22,9 +23,30 @@ fn jpeg(path: &Path) -> bool {
 pub fn export(
     inputs: &[PathBuf],
     destination: &Path,
-    keep_time: bool,
-    picture: Picture,
+    metadata: super::labels::Metadata,
+    templates: &Templates,
+    tool_directory: Option<&Path>,
     stop: &AtomicBool,
+) -> io::Result<Report> {
+    export_with_progress(
+        inputs,
+        destination,
+        metadata,
+        templates,
+        tool_directory,
+        stop,
+        |_, _| {},
+    )
+}
+
+pub fn export_with_progress(
+    inputs: &[PathBuf],
+    destination: &Path,
+    metadata: super::labels::Metadata,
+    templates: &Templates,
+    tool_directory: Option<&Path>,
+    stop: &AtomicBool,
+    mut progress: impl FnMut(&Path, usize),
 ) -> io::Result<Report> {
     let dest = destination.canonicalize()?;
     if inputs.is_empty() || !dest.is_dir() {
@@ -34,13 +56,14 @@ pub fn export(
     }
     let mut pending = Vec::new();
     let mut report = Report::default();
+    let mut tools = None;
     for path in inputs {
         let input = match path.canonicalize() {
-            Ok(input) if input.is_dir() || jpeg(&input) => input,
+            Ok(input) if input.is_dir() || jpeg(&input) || video::is_video(&input) => input,
             Ok(_) => {
                 report
                     .errors
-                    .push((path.clone(), "Expected a JPEG file".into()));
+                    .push((path.clone(), "Expected a JPEG or MP4 file".into()));
                 continue;
             }
             Err(e) => {
@@ -83,7 +106,11 @@ pub fn export(
                     let child = child?;
                     pending.push((child.path(), target.join(child.file_name())));
                 }
-            } else if ty.is_file() && jpeg(&source) {
+            } else if ty.is_file() && (jpeg(&source) || video::is_video(&source)) {
+                progress(
+                    &source,
+                    report.written + report.existing + report.errors.len(),
+                );
                 let parent = target
                     .parent()
                     .ok_or_else(|| io::Error::other("Missing destination directory"))?;
@@ -107,9 +134,26 @@ pub fn export(
                     report.existing += 1;
                     return Ok(());
                 }
-                let bytes = export_jpeg(&fs::read(&source)?, keep_time, picture)?;
+                let picture = templates.picture_for(&source);
                 let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-                staged.write_all(&bytes)?;
+                if video::is_video(&source) {
+                    let tools = tools
+                        .get_or_insert_with(|| {
+                            Tools::find(tool_directory).map_err(|e| e.to_string())
+                        })
+                        .as_ref()
+                        .map_err(|e| io::Error::other(e.clone()))?;
+                    video::process(
+                        tools,
+                        &source,
+                        video::Output::File(staged.path()),
+                        picture,
+                        metadata,
+                        stop,
+                    )?;
+                } else {
+                    staged.write_all(&export_jpeg(&fs::read(&source)?, metadata, picture)?)?;
+                }
                 staged.as_file().sync_all()?;
                 if stop.load(Ordering::Relaxed) {
                     report.cancelled = true;
@@ -125,6 +169,10 @@ pub fn export(
             }
             Ok(())
         })();
+        if stop.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
         if let Err(e) = result {
             report.errors.push((source, e.to_string()));
         }
@@ -150,13 +198,22 @@ mod tests {
             export(
                 std::slice::from_ref(&src),
                 &src.join("site"),
-                true,
-                Picture::Unchanged,
+                Default::default(),
+                &Templates::default(),
+                None,
                 &stop
             )
             .is_err()
         );
-        let report = export(&[src], &dst, true, Picture::Unchanged, &stop).unwrap();
+        let report = export(
+            &[src],
+            &dst,
+            Default::default(),
+            &Templates::default(),
+            None,
+            &stop,
+        )
+        .unwrap();
         assert_eq!((report.existing, report.errors.len()), (1, 1));
         assert_eq!(fs::read(dst.join("b.jpg")).unwrap(), b"existing");
         assert!(!dst.join("site/a.jpg").exists());

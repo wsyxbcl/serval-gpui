@@ -8,15 +8,24 @@ use super::jpeg::clean_segments;
 /// Preserve display orientation, and optionally the original capture timestamp.
 /// The caller selects this path only for an export that omits embedded XMP.
 pub fn keep_capture_exif(input: &[u8], keep_time: bool) -> io::Result<Vec<u8>> {
-    restore_capture_exif(input, clean_segments(input)?, keep_time, false)
+    restore_capture_exif(
+        input,
+        clean_segments(input)?,
+        super::labels::Metadata {
+            time: keep_time,
+            ..Default::default()
+        },
+        false,
+    )
 }
 
 pub(super) fn restore_capture_exif(
     input: &[u8],
     mut clean: Vec<u8>,
-    keep_time: bool,
+    policy: super::labels::Metadata,
     oriented: bool,
 ) -> io::Result<Vec<u8>> {
+    let keep_time = policy.time || policy.advanced;
     let metadata = match Reader::new()
         .continue_on_error(true)
         .read_from_container(&mut Cursor::new(input))
@@ -95,6 +104,41 @@ pub(super) fn restore_capture_exif(
                 }
                 fields.push(field);
             }
+        }
+    }
+    if policy.advanced {
+        for field in metadata.fields().filter(|f| f.ifd_num == In::PRIMARY) {
+            let name = field.tag.to_string();
+            // Rebuilding primary fields omits thumbnail IFDs. Maker notes and
+            // opaque blocks can contain private previews or stale offsets.
+            if fields.iter().any(|f| f.tag == field.tag)
+                || field.tag == Tag::Orientation
+                || field.tag.description().is_none()
+                || matches!(
+                    name.as_str(),
+                    "MakerNote"
+                        | "XMLPacket"
+                        | "ApplicationNotes"
+                        | "IPTCNAA"
+                        | "PhotoshopSettings"
+                        | "PrintImageMatching"
+                )
+                || policy.remove_name(&name)
+                || (policy.remove_gps && field.tag.context() == exif::Context::Gps)
+                || (oriented
+                    && matches!(
+                        name.as_str(),
+                        "ImageWidth"
+                            | "ImageLength"
+                            | "PixelXDimension"
+                            | "PixelYDimension"
+                            | "SubjectArea"
+                            | "SubjectLocation"
+                    ))
+            {
+                continue;
+            }
+            fields.push(field);
         }
     }
     if fields.is_empty() {

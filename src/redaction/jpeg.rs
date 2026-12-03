@@ -10,6 +10,10 @@ fn invalid() -> Error {
 }
 
 pub fn clean_segments(input: &[u8]) -> Result<Vec<u8>> {
+    filter_segments(input, false)
+}
+
+pub(super) fn filter_segments(input: &[u8], keep_comments: bool) -> Result<Vec<u8>> {
     if !input.starts_with(&[0xff, 0xd8]) {
         return Err(invalid());
     }
@@ -42,6 +46,10 @@ pub fn clean_segments(input: &[u8]) -> Result<Vec<u8>> {
                 output.extend([0, 0]); // No source thumbnail.
             }
             0xe2 if payload.starts_with(b"ICC_PROFILE\0") && payload.len() >= 14 => {
+                output.extend([0xff, marker]);
+                output.extend(&input[pos..end]);
+            }
+            0xfe if keep_comments => {
                 output.extend([0xff, marker]);
                 output.extend(&input[pos..end]);
             }
