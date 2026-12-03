@@ -1,6 +1,6 @@
 [package]
 name = "maze-serval-gpui"
-version = "2.0.0"
+version = "2.1.0-rc.1"
 edition = "2024"
 default-run = "waxbill"
 description = "Waxbill: a desktop app for Serval, the camera-trap data tool."
@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 kamadak-exif = "0.6.2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 csv = "1"
 # GBK and UTF-16 tables from Excel (repair.rs).
 encoding_rs = "0.8"

@@ -66,7 +66,7 @@ impl Records {
         );
         let mut by_path: BTreeMap<&str, usize> = BTreeMap::new();
         let mut all: Vec<Record> = Vec::new();
-        for (row_index, row) in csv.rows.iter().enumerate() {
+        for (row_index, row) in csv.readable_rows() {
             let file = csv.cell(row, path);
             if file.is_empty() {
                 continue;

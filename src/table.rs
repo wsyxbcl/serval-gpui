@@ -15,6 +15,7 @@ pub struct Record {
     pub path: String,
     /// Seconds since 1970-01-01, local time as written in the table.
     pub time: Option<i64>,
+    pub event_id: String,
     pub species: String,
     pub individual: String,
     pub rating: String,
@@ -25,6 +26,7 @@ pub struct TagTable {
     pub records: Vec<Record>,
     /// A Camtrap DP observations.csv: the deployment is the `deploymentID` column, no path level is needed.
     pub camtrap_dp: bool,
+    pub has_events: bool,
 }
 
 impl TagTable {
@@ -40,6 +42,8 @@ impl TagTable {
                 .position(|h| h.trim_start_matches('\u{feff}') == name)
         };
         let camtrap_dp = column("eventStart").is_some() && column("deploymentID").is_some();
+        let read_status = column("read_status");
+        let event_id = column("event_id");
         let rating = column("rating");
         let (path, time, species, individual) = if camtrap_dp {
             (
@@ -62,11 +66,15 @@ impl TagTable {
         let mut records = Vec::new();
         for row in reader.records() {
             let row = row.map_err(read_error)?;
+            if read_status.and_then(|i| row.get(i)) == Some("failed") {
+                continue;
+            }
             let cell =
                 |i: Option<usize>| i.and_then(|i| row.get(i)).unwrap_or("").trim().to_string();
             records.push(Record {
                 path: cell(Some(path)),
                 time: parse_time(&cell(time)),
+                event_id: cell(event_id),
                 species: cell(species),
                 individual: cell(individual),
                 rating: cell(rating),
@@ -75,6 +83,7 @@ impl TagTable {
         Ok(TagTable {
             records,
             camtrap_dp,
+            has_events: !camtrap_dp && event_id.is_some(),
         })
     }
 
@@ -248,6 +257,14 @@ impl Csv {
             .collect::<Result<_, _>>()
             .map_err(read_error)?;
         Ok(Csv { header, rows })
+    }
+
+    pub fn readable_rows(&self) -> impl Iterator<Item = (usize, &Vec<String>)> {
+        let status = self.column("read_status");
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(move |(_, row)| self.cell(row, status) != "failed")
     }
 
     pub fn column(&self, name: &str) -> Option<usize> {

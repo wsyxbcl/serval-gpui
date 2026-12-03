@@ -4,7 +4,7 @@
 //! edited table comes back through 应用表格到文件 (`xmp write`).
 
 pub mod records;
-mod review;
+pub(crate) mod review;
 
 use crate::i18n::{Language, count, language, t};
 use crate::output;
@@ -109,7 +109,7 @@ impl Browse {
         self.records = match &self.table {
             Some(Ok(csv)) => {
                 let column = csv.column("path");
-                let level = detect_level(csv.rows.iter().map(|r| csv.cell(r, column)));
+                let level = detect_level(csv.readable_rows().map(|(_, r)| csv.cell(r, column)));
                 Records::from_csv(csv, level)
             }
             _ => Records { all: Vec::new() },
