@@ -75,6 +75,7 @@ struct Stream {
     width: Option<u32>,
     height: Option<u32>,
     pix_fmt: Option<String>,
+    bit_rate: Option<String>,
     #[serde(default)]
     disposition: BTreeMap<String, i32>,
     #[serde(default)]
@@ -208,8 +209,10 @@ pub fn process(
         ));
     }
     let mut cmd = command(&tools.ffmpeg);
-    cmd.args(["-nostdin", "-v", "error", "-y", "-i"])
-        .arg(source);
+    cmd.args(["-nostdin", "-v", "error", "-y"]);
+    cmd.arg("-i").arg(source);
+    // Some camera MP4 indexes point to undecodable frames near the end.
+    // Output-side seeking decodes from the previous frames for an accurate preview.
     if let Output::Preview(moment) = destination {
         let seconds = probe
             .format
@@ -246,7 +249,7 @@ pub fn process(
             "-preset",
             "veryfast",
             "-crf",
-            "18",
+            "23",
             "-threads",
             "4",
             "-pix_fmt",
@@ -256,6 +259,26 @@ pub fn process(
             "-c:a",
             "copy",
         ]);
+        let seconds = probe
+            .format
+            .duration
+            .parse::<f64>()
+            .map_err(io::Error::other)?;
+        let rate = video
+            .bit_rate
+            .as_deref()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&r| r > 0)
+            .unwrap_or_else(|| {
+                (std::fs::metadata(source).map(|m| m.len()).unwrap_or(0) as f64 * 8.0 / seconds)
+                    as u64
+            });
+        if rate > 0 {
+            cmd.arg("-maxrate")
+                .arg(rate.to_string())
+                .arg("-bufsize")
+                .arg(rate.to_string());
+        }
         if metadata.advanced {
             for (key, value) in &probe.format.tags {
                 if key == "creation_time"
@@ -291,6 +314,8 @@ pub fn process(
             "1",
             "-c:v",
             "mjpeg",
+            "-pix_fmt",
+            "yuvj420p",
             "-f",
             "image2pipe",
             "pipe:1",

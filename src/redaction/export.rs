@@ -29,7 +29,7 @@ pub fn export(
     stop: &AtomicBool,
 ) -> io::Result<Report> {
     export_with_progress(
-        inputs,
+        (inputs, None),
         destination,
         metadata,
         templates,
@@ -40,7 +40,7 @@ pub fn export(
 }
 
 pub fn export_with_progress(
-    inputs: &[PathBuf],
+    (inputs, selection_root): (&[PathBuf], Option<&Path>),
     destination: &Path,
     metadata: super::labels::Metadata,
     templates: &Templates,
@@ -52,6 +52,12 @@ pub fn export_with_progress(
     if inputs.is_empty() || !dest.is_dir() {
         return Err(io::Error::other(
             "Choose source media and an output directory",
+        ));
+    }
+    let root = selection_root.map(Path::canonicalize).transpose()?;
+    if root.as_ref().is_some_and(|r| dest.starts_with(r)) {
+        return Err(io::Error::other(
+            "Choose an output directory outside the source directory",
         ));
     }
     let mut pending = Vec::new();
@@ -83,7 +89,12 @@ pub fn export_with_progress(
                 "Choose an output directory outside the source directory",
             ));
         }
-        let output = if input.is_dir() {
+        let output = if let Some(root) = &root {
+            if !input.is_file() {
+                return Err(io::Error::other("Selected media is no longer a file"));
+            }
+            dest.join(input.strip_prefix(root).map_err(io::Error::other)?)
+        } else if input.is_dir() {
             dest.clone()
         } else {
             dest.join(

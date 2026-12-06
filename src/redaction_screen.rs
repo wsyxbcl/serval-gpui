@@ -1,4 +1,5 @@
 //! Tools → Media redaction. A local job independent of the Serval binary.
+mod coordinates;
 use crate::i18n::t;
 use crate::screens::form::{card, pick_folder};
 use crate::settings::Settings;
@@ -23,7 +24,14 @@ enum Draw {
     Top,
     Bottom,
 }
+type JpegCache = (
+    PathBuf,
+    std::time::SystemTime,
+    u64,
+    Arc<image::DynamicImage>,
+);
 struct Preview {
+    jpeg: Option<JpegCache>,
     path: PathBuf,
     image: Arc<Image>,
     aspect: f32,
@@ -37,6 +45,9 @@ use std::sync::{
 #[derive(Default)]
 pub struct Redaction {
     inputs: Vec<PathBuf>,
+    scan: Option<Vec<coordinates::Row>>,
+    scanning: bool,
+    scan_page: usize,
     destination: Option<PathBuf>,
     metadata: maze_serval_gpui::redaction::labels::Metadata,
     templates: Templates,
@@ -48,6 +59,7 @@ pub struct Redaction {
     preview: Option<Preview>,
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     previewing: bool,
+    jpeg_cache: Option<JpegCache>,
     sample: Option<PathBuf>,
     moment: video::Moment,
     failures: Vec<String>,
@@ -111,6 +123,7 @@ impl Redaction {
     ) {
         let sample = self.sample.clone();
         let moment = self.moment;
+        let cached = self.jpeg_cache.clone();
         let picked = (choose || sample.is_none()).then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
@@ -163,30 +176,47 @@ impl Redaction {
                                 let thumb = image::load_from_memory(&bytes)
                                     .map_err(std::io::Error::other)?;
                                 return Ok(Preview {
+                                    jpeg: None,
                                     path,
                                     aspect: thumb.width() as f32 / thumb.height() as f32,
                                     image: Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)),
                                     draw,
                                 });
                             }
-                            let input = std::fs::read(&path)?;
-                            let bytes = maze_serval_gpui::redaction::picture::export_jpeg(
-                                &input, metadata, picture,
-                            )?;
-                            let mut decoder =
-                                image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))
+                            let stat = path.metadata()?;
+                            let stamp = stat.modified()?;
+                            let base = match cached {
+                                Some((ref p, time, len, ref image))
+                                    if p == &path && time == stamp && len == stat.len() =>
+                                {
+                                    image.clone()
+                                }
+                                _ => {
+                                    use image::ImageDecoder as _;
+                                    let mut decoder = image::codecs::jpeg::JpegDecoder::new(
+                                        std::io::BufReader::new(std::fs::File::open(&path)?),
+                                    )
                                     .map_err(std::io::Error::other)?;
-                            let orientation = image::ImageDecoder::orientation(&mut decoder)
-                                .map_err(std::io::Error::other)?;
-                            let mut image = image::DynamicImage::from_decoder(decoder)
-                                .map_err(std::io::Error::other)?;
-                            image.apply_orientation(orientation);
+                                    let orientation =
+                                        decoder.orientation().map_err(std::io::Error::other)?;
+                                    let mut frame = image::DynamicImage::from_decoder(decoder)
+                                        .map_err(std::io::Error::other)?;
+                                    frame.apply_orientation(orientation);
+                                    Arc::new(frame.thumbnail(960, 720))
+                                }
+                            };
+                            let image = image::DynamicImage::ImageRgb8(
+                                maze_serval_gpui::redaction::picture::edit(
+                                    (*base).clone(),
+                                    picture,
+                                )?,
+                            );
                             let mut thumbnail = std::io::Cursor::new(Vec::new());
                             image
-                                .thumbnail(960, 720)
                                 .write_to(&mut thumbnail, image::ImageFormat::Jpeg)
                                 .map_err(std::io::Error::other)?;
                             Ok::<_, std::io::Error>(Preview {
+                                jpeg: Some((path.clone(), stamp, stat.len(), base)),
                                 path,
                                 aspect: image.width() as f32 / image.height() as f32,
                                 image: Arc::new(Image::from_bytes(
@@ -204,7 +234,8 @@ impl Redaction {
             let _ = this.update(cx, |view, cx| {
                 view.previewing = false;
                 match result {
-                    Some(Ok(preview)) => {
+                    Some(Ok(mut preview)) => {
+                        view.jpeg_cache = preview.jpeg.take();
                         view.sample = Some(preview.path.clone());
                         if draw.is_some() {
                             // A draw action targets the displayed sample's actual deployment and media type.
@@ -234,7 +265,16 @@ impl Redaction {
         let Some(dest) = self.destination.clone() else {
             return;
         };
-        let inputs = self.inputs.clone();
+        let (inputs, root) = match &self.scan {
+            Some(rows) => (
+                rows.iter()
+                    .filter(|r| r.selected)
+                    .map(|r| r.path.clone())
+                    .collect(),
+                self.inputs.first().cloned(),
+            ),
+            None => (self.inputs.clone(), None),
+        };
         let metadata = self.metadata;
         let tools_dir = cx
             .global::<Settings>()
@@ -247,7 +287,7 @@ impl Redaction {
         let (sender, receiver) = std::sync::mpsc::channel();
         let job = cx.background_executor().spawn(async move {
             export::export_with_progress(
-                &inputs,
+                (&inputs, root.as_deref()),
                 &dest,
                 metadata,
                 &templates,
@@ -322,7 +362,7 @@ impl Redaction {
 }
 impl Render for Redaction {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.stop.is_some() || self.previewing;
+        let busy = self.stop.is_some() || self.previewing || self.scanning;
         let files = Button::new("redact-files")
             .outline()
             .disabled(busy)
@@ -337,6 +377,7 @@ impl Render for Redaction {
                 cx.spawn_in(window, async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = picked.await {
                         let _ = this.update(cx, |view, cx| {
+                            view.scan = None;
                             view.inputs = paths;
                             view.reset_result(cx);
                         });
@@ -350,6 +391,7 @@ impl Render for Redaction {
             .label(t("选择源文件夹…", "Choose source folder…"))
             .on_click(cx.listener(|_, _, window, cx| {
                 pick_folder(window, cx, |view: &mut Self, path, _, cx| {
+                    view.scan = None;
                     view.inputs = vec![path];
                     view.reset_result(cx);
                 });
@@ -633,17 +675,146 @@ impl Render for Redaction {
                     })),
             );
         }
+        let mut sources = card(cx)
+            .child(h_flex().gap(px(8.)).child(files).child(folder))
+            .children(
+                self.inputs
+                    .iter()
+                    .map(|p| div().child(p.display().to_string())),
+            );
+        if let [root] = self.inputs.as_slice()
+            && root.is_dir()
+        {
+            let root = root.clone();
+            let program = cx
+                .try_global::<crate::serval::ServalProgram>()
+                .and_then(|p| p.0.clone());
+            sources = sources.child(
+                Button::new("scan-gps")
+                    .outline()
+                    .disabled(busy || program.is_none())
+                    .label(if self.scanning {
+                        t("正在读取元数据…", "Reading metadata…")
+                    } else {
+                        t("用 Serval 检查坐标", "Check coordinates with Serval")
+                    })
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        let Some(program) = program.clone() else {
+                            return;
+                        };
+                        v.scanning = true;
+                        cx.notify();
+                        let root = root.clone();
+                        let task = cx
+                            .background_executor()
+                            .spawn(async move { coordinates::scan(&program, &root) });
+                        cx.spawn(async move |v, cx| {
+                            let result = task.await;
+                            let _ = v.update(cx, |v, cx| {
+                                v.scanning = false;
+                                match result {
+                                    Ok(rows) => {
+                                        v.scan = Some(rows);
+                                        v.scan_page = 0;
+                                        v.reset_result(cx);
+                                    }
+                                    Err(err) => v.summary = err.to_string(),
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    })),
+            );
+        }
+        if let Some(rows) = &self.scan {
+            let selected = rows.iter().filter(|r| r.selected).count();
+            sources=sources.child(format!("{} {selected} / {}", t("已选","Selected"),rows.len()))
+                .child(t("坐标检查只读取元数据。请用样片确认画面水印。","Coordinates are read from metadata. Check the sample image for visible watermarks."));
+            let mut actions = h_flex().gap(px(8.));
+            for (i, label) in [
+                t("全选", "All"),
+                t("只选有坐标", "With coordinates"),
+                t("清空选择", "None"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                actions = actions.child(
+                    Button::new(("gps-select", i))
+                        .outline()
+                        .disabled(busy)
+                        .label(label)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            if let Some(rows) = &mut v.scan {
+                                for row in rows {
+                                    row.selected = i == 0 || (i == 1 && row.gps && !row.failed);
+                                }
+                            }
+                            v.reset_result(cx);
+                        })),
+                );
+            }
+            sources = sources.child(actions);
+            for (i, r) in rows.iter().enumerate().skip(self.scan_page * 12).take(12) {
+                let state = if r.failed {
+                    t("读取失败", "Read failed")
+                } else if r.gps {
+                    t("有坐标", "Coordinates found")
+                } else {
+                    t("未检出坐标", "No coordinates detected")
+                };
+                let label = format!(
+                    "{} {} · {}",
+                    if r.selected { "☑" } else { "☐" },
+                    r.path
+                        .strip_prefix(&self.inputs[0])
+                        .unwrap_or(&r.path)
+                        .display(),
+                    state
+                );
+                sources = sources.child(
+                    Button::new(("gps-file", i))
+                        .outline()
+                        .disabled(busy)
+                        .label(label)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            if let Some(row) = v.scan.as_mut().and_then(|rows| rows.get_mut(i)) {
+                                row.selected = !row.selected;
+                            }
+                            v.reset_result(cx);
+                        })),
+                );
+            }
+            if rows.len() > 12 {
+                let pages = rows.len().div_ceil(12);
+                sources = sources.child(
+                    h_flex()
+                        .child(
+                            Button::new("gps-prev")
+                                .label("‹")
+                                .disabled(self.scan_page == 0)
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.scan_page = v.scan_page.saturating_sub(1);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(format!("{} / {pages}", self.scan_page + 1))
+                        .child(
+                            Button::new("gps-next")
+                                .label("›")
+                                .disabled(self.scan_page + 1 >= pages)
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.scan_page = (v.scan_page + 1).min(pages - 1);
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+        }
         let mut page = v_flex()
             .gap(px(12.))
-            .child(
-                card(cx)
-                    .child(h_flex().gap(px(8.)).child(files).child(folder))
-                    .children(
-                        self.inputs
-                            .iter()
-                            .map(|p| div().child(p.display().to_string())),
-                    ),
-            )
+            .child(sources)
             .child(metadata_card)
             .child(template_card)
             .child(
@@ -683,10 +854,10 @@ impl Render for Redaction {
                         t("样片框选遮挡…", "Draw mask on sample…"),
                         Draw::Mask,
                     ),
-                    ("draw-top", t("选上裁线…", "Set top crop line…"), Draw::Top),
+                    ("draw-top", t("裁掉顶部…", "Crop from top…"), Draw::Top),
                     (
                         "draw-bottom",
-                        t("选下裁线…", "Set bottom crop line…"),
+                        t("裁掉底部…", "Crop from bottom…"),
                         Draw::Bottom,
                     ),
                 ]
@@ -735,11 +906,20 @@ impl Render for Redaction {
             page = page.child(controls);
         }
         if let Some(preview) = &self.preview {
-            let mut picture = div().relative().w_full().h(px(320.)).child(
-                img(preview.image.clone())
-                    .size_full()
-                    .object_fit(ObjectFit::Contain),
-            );
+            let mut picture = div()
+                .relative()
+                .overflow_hidden()
+                .flex_shrink_0()
+                .w_full()
+                .h(px(320.))
+                .child(
+                    img(preview.image.clone())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                );
             if let Some(draw) = preview.draw {
                 let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
                 let painted = bounds.clone();
@@ -804,7 +984,7 @@ impl Render for Redaction {
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(move |v, e: &MouseUpEvent, _, cx| {
+                        cx.listener(move |v, e: &MouseUpEvent, window, cx| {
                             if let Some((a, _)) = v.drag.take() {
                                 let area = bounds.get();
                                 let b = clamp_point(area, e.position);
@@ -835,6 +1015,7 @@ impl Render for Redaction {
                                 };
                                 if let Some(rule) = rule {
                                     v.save_picture(rule, cx);
+                                    v.preview(false,None,window,cx);
                                     v.summary = t("已保存选区，可预览当前规则。","Selection saved. Preview the current rule to check the export.").into();
                                 } else {
                                     cx.notify();
@@ -853,6 +1034,20 @@ impl Render for Redaction {
             page = page.child(
                 card(cx)
                     .child(preview.path.display().to_string())
+                    .children(preview.draw.map(|mode| match mode {
+                        Draw::Top => t(
+                            "点击水印下沿，移除该线上方的全部画面。",
+                            "Click below the watermark to remove everything above that line.",
+                        ),
+                        Draw::Bottom => t(
+                            "点击水印上沿，移除该线下方的全部画面。",
+                            "Click above the watermark to remove everything below that line.",
+                        ),
+                        Draw::Mask => t(
+                            "拖出矩形，框内将填充为黑色。",
+                            "Drag a rectangle to cover it in black.",
+                        ),
+                    }))
                     .child(picture),
             );
         }
@@ -866,7 +1061,14 @@ impl Render for Redaction {
             page = page.child(
                 Button::new("redact-start")
                     .primary()
-                    .disabled(busy || self.inputs.is_empty() || self.destination.is_none())
+                    .disabled(
+                        busy || self.inputs.is_empty()
+                            || self
+                                .scan
+                                .as_ref()
+                                .is_some_and(|rows| !rows.iter().any(|r| r.selected))
+                            || self.destination.is_none(),
+                    )
                     .label(t("导出媒体副本", "Export media copies"))
                     .on_click(cx.listener(|view, _, _, cx| view.run(cx))),
             );

@@ -49,9 +49,30 @@ fn export_pixels(
     let orientation = decoder.orientation().map_err(io::Error::other)?;
     let mut frame = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?;
     frame.apply_orientation(orientation);
+    let rgb = edit(frame, picture)?;
+    // A camera JPEG is often much more compressed than a quality-95 export.
+    // Reuse decoded pixels for a lower-quality retry on high-entropy scenes.
+    let mut quality = 85u8;
+    loop {
+        let mut output = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(&mut output, quality);
+        if let Some(icc) = &icc {
+            encoder
+                .set_icc_profile(icc.clone())
+                .map_err(io::Error::other)?;
+        }
+        encoder.encode_image(&rgb).map_err(io::Error::other)?;
+        if output.len() <= input.len() || quality <= 55 {
+            return super::capture_exif::restore_capture_exif(input, output, policy, true);
+        }
+        quality = quality.saturating_sub(10).max(55);
+    }
+}
+
+pub fn edit(frame: DynamicImage, picture: Picture) -> io::Result<image::RgbImage> {
     let (w, h) = (frame.width(), frame.height());
     let invalid = || io::Error::other("Empty or invalid picture region");
-    let rgb = match picture {
+    Ok(match picture {
         Picture::Crop { top, bottom } => {
             let (width, y, height) = crop_rows(w, h, top, bottom, false).ok_or_else(invalid)?;
             frame.crop_imm(0, y, width, height).into_rgb8()
@@ -72,15 +93,8 @@ fn export_pixels(
             }
             rgb
         }
-        Picture::Unchanged => unreachable!(),
-    };
-    let mut output = Vec::new();
-    let mut encoder = JpegEncoder::new_with_quality(&mut output, 95);
-    if let Some(icc) = icc {
-        encoder.set_icc_profile(icc).map_err(io::Error::other)?;
-    }
-    encoder.encode_image(&rgb).map_err(io::Error::other)?;
-    super::capture_exif::restore_capture_exif(input, output, policy, true)
+        Picture::Unchanged => frame.into_rgb8(),
+    })
 }
 
 /// A deployment is identified by its complete source directory. A narrower

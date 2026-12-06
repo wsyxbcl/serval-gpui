@@ -31,7 +31,7 @@ Commands grouped by kind of work. Labels are the task, not the CLI name:
 | | 路径对齐 Align paths | `align` |
 | 工具 Tools | XMP 删除 Remove XMP | `xmp remove` |
 | | 物种名替换 Translate species | `translate` |
-| | 媒体脱敏 Media redaction | Local JPEG/MP4 export with field selection, sample previews and per-deployment picture templates |
+| | 媒体脱敏 Media redaction | Local JPEG/MP4 export with field selection, cached JPEG previews and per-deployment picture templates. An optional Serval embedded-metadata scan lists each file once. All files start selected. Users can select files with coordinates or toggle individual files. Missing coordinates and read failures are shown separately. Clicking a crop line removes the area above or below it and previews the result. |
 | | (later) 添加水印 Watermark, Agent | — |
 | (bottom) | 设置 Settings | |
 

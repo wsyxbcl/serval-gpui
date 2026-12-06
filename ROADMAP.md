@@ -15,6 +15,7 @@ Rules:
 
 - [x] Tools → Media redaction exports JPEG copies with capture-time selection, UVL7 mask and bottom crop, and previews the chosen picture operation.
 - [x] Qualify embedded JPEG and MP4 redaction on UVL7 samples, including scoped photo/video templates, draw and numeric controls, field policies, audio and cancellation.
+- [x] Add per-file selection using Serval coordinate observations, cache JPEG previews, and use source size and video bitrate when encoding edited copies.
 - PR #1 review: align failed-row handling and manifest validation with Serval, retain the displayed task on failed refresh, preserve media folder selection and use interoperable Windows paths.
 
 - [x] Terminal-friendly copied commands and whole-event extraction by species or ID.
