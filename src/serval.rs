@@ -98,6 +98,9 @@ fn parse_version(version: &str) -> Option<(u32, u32, u32)> {
 }
 
 /// The Serval program in use, for work started outside a run (the write preview), set when Serval is found.
-pub struct ServalProgram(pub Option<PathBuf>);
+pub struct ServalProgram {
+    pub path: Option<PathBuf>,
+    pub writeback: bool,
+}
 
 impl Global for ServalProgram {}

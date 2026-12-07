@@ -271,7 +271,7 @@ impl UpdateForm {
         let generation = self.check_generation;
         let program = cx
             .try_global::<crate::serval::ServalProgram>()
-            .and_then(|p| p.0.clone());
+            .and_then(|p| p.path.clone());
         let csv = self.csv_path(cx).filter(|p| p.is_file());
         let (Some(program), Some(csv), true, true) =
             (program, csv, self.write, self.fields.iter().any(|f| *f))

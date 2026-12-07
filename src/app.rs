@@ -338,32 +338,41 @@ impl Waxbill {
 
     fn detect_serval(&mut self, program: Option<PathBuf>, run: bool, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let (status, event_extract, list_input) = cx
+            let (status, event_extract, list_input, gps, writeback) = cx
                 .background_executor()
                 .spawn(async move {
                     let status = serval::find(program);
-                    let supports = |command: &str, flag: &str| {
-                        status.program().is_some_and(|program| {
-                            crate::runner::background_command(program)
-                                .args([command, "--help"])
-                                .output()
-                                .is_ok_and(|out| {
-                                    out.status.success()
-                                        && String::from_utf8_lossy(&out.stdout)
-                                            .split_whitespace()
-                                            .any(|word| word == flag)
-                                })
-                        })
+                    let help = |args: &[&str]| {
+                        status
+                            .program()
+                            .and_then(|program| {
+                                crate::runner::background_command(program)
+                                    .args(args)
+                                    .output()
+                                    .ok()
+                            })
+                            .filter(|o| o.status.success())
+                            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                            .unwrap_or_default()
                     };
-                    let events = supports("extract", "--unit");
-                    let lists = supports("observe", "--files-from");
-                    (status, events, lists)
+                    let has = |help: &str, flag: &str| help.split_whitespace().any(|s| s == flag);
+                    let events = has(&help(&["extract", "--help"]), "--unit");
+                    let observe = help(&["observe", "--help"]);
+                    let write = help(&["xmp", "write", "--help"]);
+                    (
+                        status,
+                        events,
+                        has(&observe, "--files-from"),
+                        has(&observe, "--gps"),
+                        has(&write, "--dry-run") && has(&write, "--fields"),
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                cx.set_global(crate::serval::ServalProgram(
-                    status.program().map(Into::into),
-                ));
+                cx.set_global(crate::serval::ServalProgram {
+                    path: status.program().map(Into::into),
+                    writeback,
+                });
                 crate::log::line(format!("Serval: {status:?}"));
                 this.extract.update(cx, |form, cx| {
                     form.supports_events = event_extract;
@@ -371,6 +380,7 @@ impl Waxbill {
                 });
                 this.observe.update(cx, |form, cx| {
                     form.supports_files_from = list_input;
+                    form.supports_gps = gps;
                     cx.notify();
                 });
                 this.progress.update(cx, |form, cx| {

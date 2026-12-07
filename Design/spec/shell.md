@@ -31,7 +31,7 @@ Commands grouped by kind of work. Labels are the task, not the CLI name:
 | | 路径对齐 Align paths | `align` |
 | 工具 Tools | XMP 删除 Remove XMP | `xmp remove` |
 | | 物种名替换 Translate species | `translate` |
-| | 媒体脱敏 Media redaction | Local JPEG/MP4 export with field selection, cached JPEG previews and per-deployment picture templates. An optional Serval embedded-metadata scan lists each file once. All files start selected. Users can select files with coordinates or toggle individual files. Missing coordinates and read failures are shown separately. Clicking a crop line removes the area above or below it and previews the result. |
+| | 媒体脱敏 Media redaction | Export selected JPEG/MP4 files or a folder into a separate directory. One manual metadata and picture rule applies to the batch and its sample preview. Clicking a crop line removes the area above or below it. JPEG metadata-only edits retain the compressed image; video exports re-encode. |
 | | (later) 添加水印 Watermark, Agent | — |
 | (bottom) | 设置 Settings | |
 
@@ -84,3 +84,5 @@ Rules:
 - 帮助 (or F1) opens a panel on the right with the screen's text (`help/zh/<screen>.md`: one line on what it does,
   输入, 输出, 注意) and, on request, Serval's own `--help` for the command. English shows the Chinese text with a
   note until English texts exist. (2026-10-16)
+
+Read tags exposes an optional GPS checkbox when the selected Serval advertises `observe --gps`. It starts unchecked and applies to either media or sidecars, including CSV input lists.

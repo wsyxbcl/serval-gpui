@@ -32,6 +32,8 @@ enum Found {
 pub struct ObserveForm {
     input: Entity<InputState>,
     read_sidecars: bool,
+    gps: bool,
+    pub supports_gps: bool,
     images: bool,
     videos: bool,
     found: Found,
@@ -64,6 +66,8 @@ impl ObserveForm {
             input,
             // XMP sidecars by default: media metadata, videos especially, is read less reliably.
             read_sidecars: true,
+            gps: false,
+            supports_gps: false,
             images: true,
             videos: true,
             found: Found::Nothing,
@@ -99,6 +103,7 @@ impl ObserveForm {
         let flag = |b: bool| if b { "1" } else { "0" }.to_string();
         vec![
             ("xmp", flag(self.read_sidecars)),
+            ("gps", flag(self.gps)),
             ("images", flag(self.images)),
             ("videos", flag(self.videos)),
         ]
@@ -109,6 +114,7 @@ impl ObserveForm {
         let settings = cx.default_global::<crate::settings::Settings>().clone();
         let value = |field: &str| settings.form_value("observe", field);
         self.read_sidecars = value("xmp") != Some("0");
+        self.gps = value("gps") == Some("1");
         self.images = value("images") != Some("0");
         self.videos = value("videos") != Some("0");
     }
@@ -243,6 +249,9 @@ impl ObserveForm {
         }
         if self.read_sidecars {
             args.push("-x".into());
+        }
+        if self.gps && self.supports_gps {
+            args.push("--gps".into());
         }
         if self.debug {
             args.push("--debug".into());
@@ -401,6 +410,17 @@ impl Render for ObserveForm {
                         })),
                 ),
             )
+            .when(self.supports_gps, |card| {
+                card.child(
+                    Checkbox::new("observe-gps")
+                        .label(t("读取 GPS 坐标", "Read GPS coordinates"))
+                        .checked(self.gps)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.gps = *checked;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 field(t("媒体类型", "Media types"), cx).child(
                     h_flex()

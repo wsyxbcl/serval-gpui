@@ -1,4 +1,4 @@
-//! The Caracal bridge (Design/spec/caracal-bridge.md, W19): a read-only server on the loopback address that gives
+//! The Caracal bridge (Design/spec/caracal-bridge.md, W19): a server on the loopback address that gives
 //! the hosted Caracal the table Waxbill opened and the media it lists, so nothing is picked by hand. Each table
 //! gets a random token in the URL path; only files the table lists are served.
 
@@ -19,7 +19,19 @@ const WORKERS: usize = 8;
 const MISSING_REUSE: Duration = Duration::from_secs(10);
 const CARACAL_ORIGIN: &str = "https://caracal.hinature.cn";
 
+/// A session may hand an edited table to Waxbill. Only the native application can confirm a write.
+pub trait Handoff: Send + Sync {
+    fn open_table(&self, text: &str) -> Option<String>;
+    fn submit(
+        &self,
+        view: &str,
+        body: &[u8],
+        active: &dyn Fn() -> bool,
+    ) -> Result<serde_json::Value, String>;
+}
+
 struct Session {
+    handoff: Option<Arc<dyn Handoff>>,
     token: String,
     table: PathBuf,
     /// The paths Caracal may ask for, read from the table on the first media request and again when the table
@@ -145,8 +157,15 @@ impl Bridge {
 
     /// The base URL for `table`; opening the same table again reuses its session.
     pub fn share(&self, table: &Path) -> String {
+        self.share_session(table, None)
+    }
+
+    pub fn share_session(&self, table: &Path, handoff: Option<Arc<dyn Handoff>>) -> String {
         let mut sessions = self.sessions.lock().unwrap();
-        let token = match sessions.iter().find(|s| s.table == table) {
+        let token = match sessions
+            .iter()
+            .find(|s| handoff.is_none() && s.handoff.is_none() && s.table == table)
+        {
             Some(session) => session.token.clone(),
             None => {
                 let mut bytes = [0u8; 16];
@@ -157,6 +176,7 @@ impl Bridge {
                 }
                 sessions.push_back(Arc::new(Session {
                     token: token.clone(),
+                    handoff,
                     table: table.to_path_buf(),
                     allowed: Mutex::new(None),
                     missing: Mutex::new(None),
@@ -173,7 +193,17 @@ fn origin_allowed(origin: &str) -> bool {
     origin == CARACAL_ORIGIN
         || ["http://127.0.0.1", "http://localhost"]
             .iter()
-            .any(|local| origin == *local || origin.starts_with(&format!("{local}:")))
+            .any(|local| {
+                origin == *local
+                    || origin
+                        .strip_prefix(local)
+                        .and_then(|rest| rest.strip_prefix(':'))
+                        .is_some_and(|port| {
+                            !port.is_empty()
+                                && port.bytes().all(|c| c.is_ascii_digit())
+                                && port.parse::<u16>().is_ok()
+                        })
+            })
 }
 
 /// The table's paths, the media of listed sidecars and the sidecars of listed media.
@@ -271,7 +301,7 @@ fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("a valid header")
 }
 
-fn handle(request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
+fn handle(mut request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
     let origin = request
         .headers()
         .iter()
@@ -287,7 +317,7 @@ fn handle(request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
         cors.push(header("Vary", "Origin"));
         cors.push(header(
             "Access-Control-Expose-Headers",
-            "Content-Range, Content-Length, Accept-Ranges",
+            "Content-Range, Content-Length, Accept-Ranges, X-Caracal-View",
         ));
     }
     let respond = |request: Request, response: Response<Box<dyn Read + Send>>| {
@@ -321,13 +351,13 @@ fn handle(request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
 
     if *request.method() == Method::Options {
         let mut response = empty(204);
-        response.add_header(header("Access-Control-Allow-Methods", "GET, HEAD"));
-        response.add_header(header("Access-Control-Allow-Headers", "Range"));
+        response.add_header(header("Access-Control-Allow-Methods", "GET, HEAD, POST"));
+        response.add_header(header(
+            "Access-Control-Allow-Headers",
+            "Range, Content-Type, X-Caracal-View",
+        ));
         response.add_header(header("Access-Control-Allow-Private-Network", "true"));
         return respond(request, response);
-    }
-    if !matches!(request.method(), Method::Get | Method::Head) {
-        return respond(request, empty(405));
     }
 
     let url = request.url().to_string();
@@ -345,6 +375,52 @@ fn handle(request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
         return respond(request, empty(403));
     };
 
+    if *request.method() == Method::Post && endpoint == "apply" {
+        let Some(handler) = &session.handoff else {
+            return respond(request, empty(405));
+        };
+        if origin.is_none() {
+            return respond(request, empty(403));
+        }
+        let Some(view) = request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("X-Caracal-View"))
+            .map(|h| h.value.to_string())
+        else {
+            return respond(request, empty(400));
+        };
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        let mut body = Vec::new();
+        if request
+            .as_reader()
+            .take(LIMIT + 1)
+            .read_to_end(&mut body)
+            .is_err()
+            || body.len() as u64 > LIMIT
+        {
+            return respond(request, empty(413));
+        }
+        let active = || {
+            sessions
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| Arc::ptr_eq(s, &session))
+        };
+        let response = match handler.submit(&view, &body, &active) {
+            Ok(result) => data(result.to_string(), "application/json"),
+            Err(message) => data(
+                serde_json::json!({"error":message}).to_string(),
+                "application/json",
+            )
+            .with_status_code(StatusCode(409)),
+        };
+        return respond(request, response);
+    }
+    if !matches!(request.method(), Method::Get | Method::Head) {
+        return respond(request, empty(405));
+    }
     let file = match endpoint {
         "info" | "missing" => {
             let body = if endpoint == "info" {
@@ -369,7 +445,18 @@ fn handle(request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
         // As UTF-8 whatever the table is stored as (Excel's GBK, UTF-16), so its paths match what media accepts.
         "table" => {
             return match crate::repair::text(&session.table) {
-                Ok(text) => respond(request, data(text, "text/csv; charset=utf-8")),
+                Ok(text) => {
+                    let view = if *request.method() == Method::Get {
+                        session.handoff.as_ref().and_then(|h| h.open_table(&text))
+                    } else {
+                        None
+                    };
+                    let mut response = data(text, "text/csv; charset=utf-8");
+                    if let Some(view) = view {
+                        response.add_header(header("X-Caracal-View", &view));
+                    }
+                    respond(request, response)
+                }
                 Err(_) => respond(request, empty(404)),
             };
         }
@@ -381,7 +468,12 @@ fn handle(request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
             else {
                 return respond(request, empty(404));
             };
-            if !session.allowed().contains(&path) {
+            // Media and sidecars only: a table from elsewhere may list any file on this computer.
+            let media = !matches!(
+                content_type(Path::new(&path)),
+                "application/octet-stream" | "text/csv; charset=utf-8"
+            );
+            if !media || !session.allowed().contains(&path) {
                 return respond(request, empty(404));
             }
             session.file(&path)
@@ -465,15 +557,17 @@ mod tests {
         let bytes: Vec<u8> = (0..100).collect();
         std::fs::write(&media, &bytes).unwrap();
         std::fs::write(dir.join("secret.txt"), "no").unwrap();
+        std::fs::write(dir.join("listed.txt"), "no").unwrap();
         let table = dir.join("tags.csv");
         // A sidecar table: the media behind the listed sidecar may be asked for.
         let gone = dir.join("gone.JPG");
         std::fs::write(
             &table,
             format!(
-                "path,species\n{}.xmp,Fox\n{},Pika\n",
+                "path,species\n{}.xmp,Fox\n{},Pika\n{},\n",
                 media.display(),
-                gone.display()
+                gone.display(),
+                dir.join("listed.txt").display()
             ),
         )
         .unwrap();
@@ -499,9 +593,19 @@ mod tests {
         let missing: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             missing,
-            serde_json::json!({"checked": 2, "missing": [gone.to_string_lossy()]})
+            serde_json::json!({"checked": 3, "missing": [gone.to_string_lossy()]})
         );
 
+        // Listed, but not media.
+        assert_eq!(
+            get(
+                port,
+                &format!("{route}media?path={}", encode(&dir.join("listed.txt"))),
+                ""
+            )
+            .0,
+            404
+        );
         let secret = dir.join("secret.txt");
         assert_eq!(
             get(port, &format!("{route}media?path={}", encode(&secret)), "").0,
