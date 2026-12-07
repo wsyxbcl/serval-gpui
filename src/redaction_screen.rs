@@ -1,5 +1,4 @@
 //! Tools → Media redaction. A local job independent of the Serval binary.
-mod coordinates;
 use crate::i18n::t;
 use crate::screens::form::{card, pick_folder};
 use crate::settings::Settings;
@@ -11,11 +10,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::*;
-use maze_serval_gpui::redaction::{
-    export,
-    picture::{Picture, Templates},
-    video,
-};
+use maze_serval_gpui::redaction::{export, picture::Picture, video};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -45,14 +40,9 @@ use std::sync::{
 #[derive(Default)]
 pub struct Redaction {
     inputs: Vec<PathBuf>,
-    scan: Option<Vec<coordinates::Row>>,
-    scanning: bool,
-    scan_page: usize,
     destination: Option<PathBuf>,
     metadata: maze_serval_gpui::redaction::labels::Metadata,
-    templates: Templates,
-    group: Option<PathBuf>,
-    group_video: bool,
+    picture: Picture,
     custom: Option<Entity<InputState>>,
     stop: Option<Arc<AtomicBool>>,
     summary: String,
@@ -67,44 +57,15 @@ pub struct Redaction {
 
 impl Redaction {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let templates = cx
-            .global::<Settings>()
-            .value("redaction.templates")
-            .and_then(|s| serde_json::from_str(s).ok())
-            .unwrap_or_default();
         Self {
-            templates,
             custom: Some(cx.new(|cx| {
                 InputState::new(window, cx).placeholder("0, 3   /   15.62, 97.22, 39.07, 100")
             })),
             ..Default::default()
         }
     }
-    fn selected(&self) -> Picture {
-        match &self.group {
-            Some(folder) => self
-                .templates
-                .picture_for(&folder.join(if self.group_video {
-                    "sample.mp4"
-                } else {
-                    "sample.jpg"
-                })),
-            None => self.templates.default,
-        }
-    }
     fn save_picture(&mut self, picture: Picture, cx: &mut Context<Self>) {
-        if let Some(group) = &self.group {
-            self.templates
-                .set_group(group.clone(), self.group_video, picture);
-        } else {
-            self.templates.default = picture;
-        }
-        self.persist_templates(cx);
-    }
-    fn persist_templates(&mut self, cx: &mut Context<Self>) {
-        if let Ok(json) = serde_json::to_string(&self.templates) {
-            Settings::update(cx, |s| s.set_value("redaction.templates", json));
-        }
+        self.picture = picture;
         self.reset_result(cx);
     }
     fn reset_result(&mut self, cx: &mut Context<Self>) {
@@ -132,7 +93,7 @@ impl Redaction {
                 prompt: None,
             })
         });
-        let templates = self.templates.clone();
+        let picture = self.picture;
         let metadata = self.metadata;
         let tools_dir = cx
             .global::<Settings>()
@@ -158,7 +119,7 @@ impl Redaction {
                             let picture = if draw.is_some() {
                                 Picture::Unchanged
                             } else {
-                                templates.picture_for(&path)
+                                picture
                             };
                             if video::is_video(&path) {
                                 let tools = video::Tools::find(tools_dir.as_deref())?;
@@ -237,17 +198,6 @@ impl Redaction {
                     Some(Ok(mut preview)) => {
                         view.jpeg_cache = preview.jpeg.take();
                         view.sample = Some(preview.path.clone());
-                        if draw.is_some() {
-                            // A draw action targets the displayed sample's actual deployment and media type.
-                            if !view
-                                .group
-                                .as_ref()
-                                .is_some_and(|folder| preview.path.starts_with(folder))
-                            {
-                                view.group = preview.path.parent().map(|p| p.to_owned());
-                            }
-                            view.group_video = video::is_video(&preview.path);
-                        }
                         view.preview = Some(preview);
                     }
                     Some(Err(e)) => view.summary = e.to_string(),
@@ -265,32 +215,23 @@ impl Redaction {
         let Some(dest) = self.destination.clone() else {
             return;
         };
-        let (inputs, root) = match &self.scan {
-            Some(rows) => (
-                rows.iter()
-                    .filter(|r| r.selected)
-                    .map(|r| r.path.clone())
-                    .collect(),
-                self.inputs.first().cloned(),
-            ),
-            None => (self.inputs.clone(), None),
-        };
+        let inputs = self.inputs.clone();
         let metadata = self.metadata;
         let tools_dir = cx
             .global::<Settings>()
             .value("redaction.tools")
             .map(PathBuf::from);
-        let templates = self.templates.clone();
+        let picture = self.picture;
         let stop = Arc::new(AtomicBool::new(false));
         self.stop = Some(stop.clone());
         self.reset_result(cx);
         let (sender, receiver) = std::sync::mpsc::channel();
         let job = cx.background_executor().spawn(async move {
             export::export_with_progress(
-                (&inputs, root.as_deref()),
+                &inputs,
                 &dest,
                 metadata,
-                &templates,
+                picture,
                 tools_dir.as_deref(),
                 &stop,
                 |path, done| {
@@ -362,7 +303,7 @@ impl Redaction {
 }
 impl Render for Redaction {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.stop.is_some() || self.previewing || self.scanning;
+        let busy = self.stop.is_some() || self.previewing;
         let files = Button::new("redact-files")
             .outline()
             .disabled(busy)
@@ -377,7 +318,8 @@ impl Render for Redaction {
                 cx.spawn_in(window, async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = picked.await {
                         let _ = this.update(cx, |view, cx| {
-                            view.scan = None;
+                            view.sample = None;
+                            view.jpeg_cache = None;
                             view.inputs = paths;
                             view.reset_result(cx);
                         });
@@ -391,7 +333,8 @@ impl Render for Redaction {
             .label(t("选择源文件夹…", "Choose source folder…"))
             .on_click(cx.listener(|_, _, window, cx| {
                 pick_folder(window, cx, |view: &mut Self, path, _, cx| {
-                    view.scan = None;
+                    view.sample = None;
+                    view.jpeg_cache = None;
                     view.inputs = vec![path];
                     view.reset_result(cx);
                 });
@@ -544,7 +487,7 @@ impl Render for Redaction {
         ];
         let picture = choices.into_iter().map(|(id, label, picture)| {
             let button = Button::new(id).label(label).disabled(busy);
-            let button = if self.selected() == picture {
+            let button = if self.picture == picture {
                 button.primary()
             } else {
                 button.outline()
@@ -553,62 +496,9 @@ impl Render for Redaction {
                 view.save_picture(picture, cx);
             }))
         });
-        let scope = h_flex()
-            .gap(px(8.))
-            .child(
-                Button::new("global")
-                    .outline()
-                    .disabled(busy)
-                    .label(t("全局默认", "Global default"))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.group = None;
-                        view.reset_result(cx);
-                    })),
-            )
-            .child(
-                Button::new("deployment")
-                    .outline()
-                    .disabled(busy)
-                    .label(t("选择位点文件夹…", "Choose deployment folder…"))
-                    .on_click(cx.listener(|_, _, window, cx| {
-                        pick_folder(window, cx, |view: &mut Self, path, _, cx| {
-                            match path.canonicalize() {
-                                Ok(path) => {
-                                    view.group = Some(path);
-                                    view.reset_result(cx);
-                                }
-                                Err(e) => {
-                                    view.summary = e.to_string();
-                                    cx.notify();
-                                }
-                            }
-                        })
-                    })),
-            );
-        let mut template_card = card(cx).child(scope);
-        if let Some(folder) = &self.group {
-            template_card = template_card.child(folder.display().to_string()).child(
-                h_flex()
-                    .gap(px(8.))
-                    .children([(false, "JPEG"), (true, "MP4")].into_iter().map(
-                        |(video, label)| {
-                            let b = Button::new(label).label(label).disabled(busy);
-                            (if video == self.group_video {
-                                b.primary()
-                            } else {
-                                b.outline()
-                            })
-                            .on_click(cx.listener(
-                                move |v, _, _, cx| {
-                                    v.group_video = video;
-                                    v.reset_result(cx);
-                                },
-                            ))
-                        },
-                    )),
-            );
-        }
-        template_card = template_card.child(h_flex().gap(px(8.)).children(picture));
+        let mut template_card = card(cx)
+            .child(t("本批媒体的画面处理", "Picture edit for this batch"))
+            .child(h_flex().gap(px(8.)).children(picture));
         if let Some(custom) = &self.custom {
             template_card = template_card
                 .child(t(
@@ -637,7 +527,7 @@ impl Render for Redaction {
                         })),
                 );
         }
-        let rule = match self.selected() {
+        let rule = match self.picture {
             Picture::Unchanged => t("保留完整画面", "Keep the full picture").to_owned(),
             Picture::Crop { top, bottom } => format!(
                 "{} {:.2}% · {} {:.2}%",
@@ -660,158 +550,18 @@ impl Render for Redaction {
                 f32::from(bottom) / 100.
             ),
         };
-        template_card = template_card.child(rule);
-        if self.group.is_some() {
-            template_card = template_card.child(
-                Button::new("inherit")
-                    .outline()
-                    .disabled(busy)
-                    .label(t("恢复上级规则", "Inherit parent rule"))
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        v.templates.groups.retain(|g| {
-                            Some(&g.folder) != v.group.as_ref() || g.video != v.group_video
-                        });
-                        v.persist_templates(cx);
-                    })),
-            );
-        }
-        let mut sources = card(cx)
+        template_card = template_card.child(rule).child(if self.picture == Picture::Unchanged {
+            t("JPEG 只改元数据，画质保持原样，处理较快。MP4 会重新编码，耗时较长。","JPEG metadata edits preserve picture quality and are fast. MP4 is re-encoded and takes longer.")
+        } else {
+            t("裁切或遮挡会重新编码，可能损失画质。视频通常比照片耗时更长。","Crop and mask re-encode the picture and may reduce quality. Videos typically take longer than photos.")
+        });
+        let sources = card(cx)
             .child(h_flex().gap(px(8.)).child(files).child(folder))
             .children(
                 self.inputs
                     .iter()
                     .map(|p| div().child(p.display().to_string())),
             );
-        if let [root] = self.inputs.as_slice()
-            && root.is_dir()
-        {
-            let root = root.clone();
-            let program = cx
-                .try_global::<crate::serval::ServalProgram>()
-                .and_then(|p| p.0.clone());
-            sources = sources.child(
-                Button::new("scan-gps")
-                    .outline()
-                    .disabled(busy || program.is_none())
-                    .label(if self.scanning {
-                        t("正在读取元数据…", "Reading metadata…")
-                    } else {
-                        t("用 Serval 检查坐标", "Check coordinates with Serval")
-                    })
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        let Some(program) = program.clone() else {
-                            return;
-                        };
-                        v.scanning = true;
-                        cx.notify();
-                        let root = root.clone();
-                        let task = cx
-                            .background_executor()
-                            .spawn(async move { coordinates::scan(&program, &root) });
-                        cx.spawn(async move |v, cx| {
-                            let result = task.await;
-                            let _ = v.update(cx, |v, cx| {
-                                v.scanning = false;
-                                match result {
-                                    Ok(rows) => {
-                                        v.scan = Some(rows);
-                                        v.scan_page = 0;
-                                        v.reset_result(cx);
-                                    }
-                                    Err(err) => v.summary = err.to_string(),
-                                }
-                                cx.notify();
-                            });
-                        })
-                        .detach();
-                    })),
-            );
-        }
-        if let Some(rows) = &self.scan {
-            let selected = rows.iter().filter(|r| r.selected).count();
-            sources=sources.child(format!("{} {selected} / {}", t("已选","Selected"),rows.len()))
-                .child(t("坐标检查只读取元数据。请用样片确认画面水印。","Coordinates are read from metadata. Check the sample image for visible watermarks."));
-            let mut actions = h_flex().gap(px(8.));
-            for (i, label) in [
-                t("全选", "All"),
-                t("只选有坐标", "With coordinates"),
-                t("清空选择", "None"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                actions = actions.child(
-                    Button::new(("gps-select", i))
-                        .outline()
-                        .disabled(busy)
-                        .label(label)
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            if let Some(rows) = &mut v.scan {
-                                for row in rows {
-                                    row.selected = i == 0 || (i == 1 && row.gps && !row.failed);
-                                }
-                            }
-                            v.reset_result(cx);
-                        })),
-                );
-            }
-            sources = sources.child(actions);
-            for (i, r) in rows.iter().enumerate().skip(self.scan_page * 12).take(12) {
-                let state = if r.failed {
-                    t("读取失败", "Read failed")
-                } else if r.gps {
-                    t("有坐标", "Coordinates found")
-                } else {
-                    t("未检出坐标", "No coordinates detected")
-                };
-                let label = format!(
-                    "{} {} · {}",
-                    if r.selected { "☑" } else { "☐" },
-                    r.path
-                        .strip_prefix(&self.inputs[0])
-                        .unwrap_or(&r.path)
-                        .display(),
-                    state
-                );
-                sources = sources.child(
-                    Button::new(("gps-file", i))
-                        .outline()
-                        .disabled(busy)
-                        .label(label)
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            if let Some(row) = v.scan.as_mut().and_then(|rows| rows.get_mut(i)) {
-                                row.selected = !row.selected;
-                            }
-                            v.reset_result(cx);
-                        })),
-                );
-            }
-            if rows.len() > 12 {
-                let pages = rows.len().div_ceil(12);
-                sources = sources.child(
-                    h_flex()
-                        .child(
-                            Button::new("gps-prev")
-                                .label("‹")
-                                .disabled(self.scan_page == 0)
-                                .on_click(cx.listener(|v, _, _, cx| {
-                                    v.scan_page = v.scan_page.saturating_sub(1);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(format!("{} / {pages}", self.scan_page + 1))
-                        .child(
-                            Button::new("gps-next")
-                                .label("›")
-                                .disabled(self.scan_page + 1 >= pages)
-                                .on_click(cx.listener(move |v, _, _, cx| {
-                                    v.scan_page = (v.scan_page + 1).min(pages - 1);
-                                    cx.notify();
-                                })),
-                        ),
-                );
-            }
-        }
         let mut page = v_flex()
             .gap(px(12.))
             .child(sources)
@@ -1061,14 +811,7 @@ impl Render for Redaction {
             page = page.child(
                 Button::new("redact-start")
                     .primary()
-                    .disabled(
-                        busy || self.inputs.is_empty()
-                            || self
-                                .scan
-                                .as_ref()
-                                .is_some_and(|rows| !rows.iter().any(|r| r.selected))
-                            || self.destination.is_none(),
-                    )
+                    .disabled(busy || self.inputs.is_empty() || self.destination.is_none())
                     .label(t("导出媒体副本", "Export media copies"))
                     .on_click(cx.listener(|view, _, _, cx| view.run(cx))),
             );
