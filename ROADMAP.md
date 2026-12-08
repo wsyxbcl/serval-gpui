@@ -17,6 +17,10 @@ Rules:
 - [ ] Verify Edge local network permission and native approval/cancellation on Windows.
 - [x] Expose a manual Windows release build that shares the Windows job with multi-platform releases.
 
+- [x] Tools → Media redaction exports JPEG copies with capture-time selection, UVL7 mask and bottom crop, and previews the chosen picture operation.
+- [x] Qualify embedded JPEG and MP4 redaction on UVL7 samples, including scoped photo/video templates, draw and numeric controls, field policies, audio and cancellation.
+- [x] Read coordinates on request in Observe. Media redaction uses one manually selected rule per batch, cached JPEG previews, and source-aware encoding.
+- [x] Integrate the Caracal writeback handoff with native preview confirmation and capability detection.
 - PR #1 review: align failed-row handling and manifest validation with Serval, retain the displayed task on failed refresh, preserve media folder selection and use interoperable Windows paths.
 
 - [x] Terminal-friendly copied commands and whole-event extraction by species or ID.

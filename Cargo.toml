@@ -12,6 +12,10 @@ name = "waxbill"
 path = "src/main.rs"
 
 [dependencies]
+kamadak-exif = "0.6.2"
+roxmltree = "0.21"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 csv = "1"
 # GBK and UTF-16 tables from Excel (repair.rs).
@@ -22,7 +26,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The Caracal bridge (bridge.rs): a loopback server and its session tokens.
 async-channel = "2"
-tempfile = "3"
 sha2 = "0.10"
 tiny_http = "0.12"
 getrandom = "0.3"
