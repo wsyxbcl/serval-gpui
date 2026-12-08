@@ -1,0 +1,46 @@
+name: Build Windows Release Binary
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-pc-windows-msvc
+
+      - name: Build
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Package (Windows)
+        shell: pwsh
+        run: |
+          $ref = $env:GITHUB_REF_NAME -replace '[^a-zA-Z0-9._-]', '-'
+          $name = "waxbill-${ref}-x86_64-pc-windows-msvc"
+          $staging = Join-Path $env:RUNNER_TEMP $name
+          New-Item -ItemType Directory -Path $staging | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/waxbill.exe" $staging
+          foreach ($doc in "README.md", "LICENSE", "NOTICE") { if (Test-Path $doc) { Copy-Item $doc $staging } }
+          Compress-Archive -Path "$staging/*" -DestinationPath "$name.zip"
+          "ASSET=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86_64-pc-windows-msvc
+          path: ${{ env.ASSET }}

@@ -15,6 +15,7 @@ Rules:
 
 - [x] Prepare the Caracal writeback test build with optional GPS observation and content-checked sidecar snapshots.
 - [ ] Verify Edge local network permission and native approval/cancellation on Windows.
+- [x] Expose a manual Windows release build that shares the Windows job with multi-platform releases.
 
 - PR #1 review: align failed-row handling and manifest validation with Serval, retain the displayed task on failed refresh, preserve media folder selection and use interoperable Windows paths.
 
