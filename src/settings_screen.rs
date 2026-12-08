@@ -217,7 +217,7 @@ impl Waxbill {
                     }),
                 ),
             ));
-        // The Caracal bridge (caracal-bridge.md): a read-only server on this computer, started on first use.
+        // The Caracal bridge (caracal-bridge.md): a loopback server scoped to the opened table.
         let caracal = card(cx)
             .gap(tokens.px("space-2"))
             .child(section_title("CARACAL", cx))
@@ -240,8 +240,8 @@ impl Waxbill {
             )
             .child(help_line(
                 t(
-                    "在 Caracal 中打开时，表格和对应的媒体直接从本机读取，数据不离开本机。浏览器首次会询问是否允许访问本地网络。",
-                    "When opening in Caracal, the table and its media are read straight from this computer and never leave it. The browser asks once to allow local network access.",
+                    "浏览器首次读取表格和媒体时会询问本地网络权限。写回现有 XMP 前，Waxbill 会显示修改内容，请你确认。",
+                    "The browser asks for local network access to read the table and media. Waxbill shows the proposed edits and asks for confirmation before writing existing XMP sidecars.",
                 ),
                 Tone::Quiet,
                 cx,

@@ -2,8 +2,7 @@
 
 Proposal [W19](decisions.md); browse.md §2. The hosted Caracal cannot open a local file from its path. With the
 bridge, Waxbill serves the chosen table and the media it lists on the loopback address, and the link it opens
-tells Caracal where: the table and the media load without picking. Read-only; edits still return through an
-exported table and 应用表格到文件. Caracal is not bundled; Waxbill only serves files.
+tells Caracal where: the table and the media load without picking. Reading works with every bridge version. When Waxbill has a compatible Serval, Media can hand edits back for confirmation in Waxbill. Caracal is not bundled; Waxbill only serves files.
 
 Tested 2026-10-13: Edge on Windows with default settings asks once per site ("access devices on your local
 network"); after 允许, requests from caracal.hinature.cn reach 127.0.0.1.
@@ -47,7 +46,8 @@ https://caracal.hinature.cn/#<mode>&table=<path>&source=<base>
   development). Responses carry `Access-Control-Allow-Origin` for that origin, `Vary: Origin`,
   `Access-Control-Allow-Private-Network: true` on preflights, and expose `Content-Range`, `Content-Length`,
   `Accept-Ranges`.
-- Only GET; files outside the table are never served.
+- For handoff-enabled sessions, GET table records a snapshot of each eligible existing sidecar (canonical path, filesystem modification time and SHA-256 digest) and returns X-Caracal-View. Reopening the table invalidates the old view.
+- POST apply requires the session token, allowed Origin and X-Caracal-View. It accepts JSON containing the edited CSV and a per-media-path list of changed fields from species, individual and rating. Waxbill projects all rows for each file into a private CSV, runs Serval xmp write --dry-run and displays paths, values and commands in a native confirmation. A cancelled dialog, revoked session, missing or changed sidecar prevents writing. Results list applied and retry paths separately. Opening a writable table reads each unique eligible sidecar. Before preview and again after confirmation, Waxbill compares the submitted files with their snapshots. The native prompt covers up to eight eligible files per request; remaining edits are returned for retry. Reloading the table or revoking the session during confirmation invalidates pending writes. Requests are limited to 16 MiB. No browser endpoint confirms a write.
 - Switching the bridge off in Settings ends every session at once (their tokens get 403), not only future links.
 - Eight worker threads answer all requests (a bound on what a slow NAS can pile up). `missing` runs one scan
   at a time, and an answer is reused for 10 seconds.
@@ -60,4 +60,4 @@ https://caracal.hinature.cn/#<mode>&table=<path>&source=<base>
 
 ## 5. Later (not v1)
 
-Edits sent back and written with `serval xmp set`; thumbnails from Waxbill; a session list in Settings.
+Thumbnails from Waxbill; a session list in Settings.
