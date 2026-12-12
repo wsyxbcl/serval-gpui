@@ -13,11 +13,14 @@ Rules:
 
 ## Agent Work
 
+- [x] Harden batch naming, preview cancellation, JPEG metadata and MP4 export for 2.1.0-rc.3.
+- [ ] Verify MP4 preview, export and cancellation on Windows with local FFmpeg tools.
+
 - [x] Prepare the Caracal writeback test build with optional GPS observation and content-checked sidecar snapshots.
 - [ ] Verify Edge local network permission and native approval/cancellation on Windows.
 - [x] Expose a manual Windows release build that shares the Windows job with multi-platform releases.
 
-- [x] Tools → Media redaction exports JPEG copies with capture-time selection, UVL7 mask and bottom crop, and previews the chosen picture operation.
+- [x] Tools → Media redaction exports JPEG copies with capture-time selection, custom masks and bottom crop, and previews the chosen picture operation.
 - [x] Qualify embedded JPEG and MP4 redaction on UVL7 samples, including scoped photo/video templates, draw and numeric controls, field policies, audio and cancellation.
 - [x] Read coordinates on request in Observe. Media redaction uses one manually selected rule per batch, cached JPEG previews, and source-aware encoding.
 - [x] Integrate the Caracal writeback handoff with native preview confirmation and capability detection.
