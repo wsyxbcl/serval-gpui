@@ -1,6 +1,7 @@
 //! Export JPEG sharing copies into a separate, user-selected directory.
 use super::picture::{Picture, export_jpeg};
 use super::video::{self, Tools};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -83,18 +84,37 @@ pub fn export_with_progress(
                 "Choose an output directory outside the source directory",
             ));
         }
-        let output = if input.is_dir() {
+        pending.push(input);
+    }
+    // Give each selected root a stable name without disclosing parent directories.
+    pending.sort();
+    pending.dedup();
+    let mut names = HashSet::new();
+    let mut queue = Vec::new();
+    for input in pending {
+        let target = if input.is_dir() && inputs.len() == 1 {
             dest.clone()
         } else {
-            dest.join(
-                input
-                    .file_name()
-                    .ok_or_else(|| io::Error::other("Missing file name"))?,
-            )
+            let name = input
+                .file_name()
+                .ok_or_else(|| io::Error::other("Missing source name"))?;
+            let mut candidate = PathBuf::from(name);
+            let mut suffix = 2;
+            while !names.insert(candidate.to_string_lossy().to_lowercase()) {
+                let mut stem = input.file_stem().unwrap().to_owned();
+                stem.push(format!(" ({suffix})"));
+                if let Some(ext) = input.extension() {
+                    stem.push(".");
+                    stem.push(ext);
+                }
+                candidate = PathBuf::from(stem);
+                suffix += 1;
+            }
+            dest.join(candidate)
         };
-        pending.push((input, output));
+        queue.push((input, target));
     }
-    while let Some((source, target)) = pending.pop() {
+    while let Some((source, target)) = queue.pop() {
         if stop.load(Ordering::Relaxed) {
             report.cancelled = true;
             break;
@@ -104,7 +124,7 @@ pub fn export_with_progress(
             if ty.is_dir() {
                 for child in fs::read_dir(&source)? {
                     let child = child?;
-                    pending.push((child.path(), target.join(child.file_name())));
+                    queue.push((child.path(), target.join(child.file_name())));
                 }
             } else if ty.is_file() && (jpeg(&source) || video::is_video(&source)) {
                 progress(
@@ -135,7 +155,9 @@ pub fn export_with_progress(
                     return Ok(());
                 }
                 let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-                if video::is_video(&source) {
+                let staged = if video::is_video(&source) {
+                    // Close the Windows handle before FFmpeg opens the file for writing.
+                    let path = staged.into_temp_path();
                     let tools = tools
                         .get_or_insert_with(|| {
                             Tools::find(tool_directory).map_err(|e| e.to_string())
@@ -145,15 +167,18 @@ pub fn export_with_progress(
                     video::process(
                         tools,
                         &source,
-                        video::Output::File(staged.path()),
+                        video::Output::File(&path),
                         picture,
                         metadata,
                         stop,
                     )?;
+                    fs::OpenOptions::new().write(true).open(&path)?.sync_all()?;
+                    path
                 } else {
                     staged.write_all(&export_jpeg(&fs::read(&source)?, metadata, picture)?)?;
-                }
-                staged.as_file().sync_all()?;
+                    staged.as_file().sync_all()?;
+                    staged.into_temp_path()
+                };
                 if stop.load(Ordering::Relaxed) {
                     report.cancelled = true;
                     return Ok(());
@@ -182,6 +207,43 @@ pub fn export_with_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn duplicate_names_from_different_cameras_are_stable_on_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dst = tmp.path().join("share");
+        fs::create_dir(&dst).unwrap();
+        let mut sources = Vec::new();
+        for (folder, width) in [("B", 12), ("A", 8)] {
+            let dir = tmp.path().join(folder);
+            fs::create_dir(&dir).unwrap();
+            let path = dir.join("frame.jpg");
+            image::RgbImage::new(width, 4).save(&path).unwrap();
+            sources.push(path);
+        }
+        let run = |paths: &[PathBuf]| {
+            export(
+                paths,
+                &dst,
+                Default::default(),
+                Picture::Unchanged,
+                None,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+        };
+        assert_eq!(run(&sources).written, 2);
+        assert_eq!(
+            image::image_dimensions(dst.join("frame.jpg")).unwrap(),
+            (8, 4)
+        );
+        assert_eq!(
+            image::image_dimensions(dst.join("frame (2).jpg")).unwrap(),
+            (12, 4)
+        );
+        sources.reverse();
+        assert_eq!(run(&sources).existing, 2);
+    }
+
     #[test]
     fn export_skips_collisions_and_continues_after_bad_input() {
         let tmp = tempfile::tempdir().unwrap();

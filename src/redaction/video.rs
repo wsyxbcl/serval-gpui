@@ -85,12 +85,45 @@ struct Stream {
 struct Format {
     #[serde(default)]
     tags: BTreeMap<String, String>,
-    duration: String,
+    duration: Option<String>,
 }
 #[derive(Deserialize)]
 struct Probe {
     streams: Vec<Stream>,
     format: Format,
+}
+
+impl Format {
+    fn seconds(&self) -> Option<f64> {
+        self.duration
+            .as_deref()?
+            .parse::<f64>()
+            .ok()
+            .filter(|s| s.is_finite() && *s > 0.)
+    }
+}
+
+// A zero rotation alone can hide a mirror transform. FFprobe renders three
+// indexed rows with 16.16 scale factors and a 2.30 homogeneous coordinate.
+fn changes_display(data: &serde_json::Value) -> bool {
+    if data["side_data_type"] != "Display Matrix" {
+        return false;
+    }
+    if data["rotation"]
+        .as_f64()
+        .is_some_and(|degrees| degrees != 0.)
+    {
+        return true;
+    }
+    let Some(matrix) = data["displaymatrix"].as_str() else {
+        return true;
+    };
+    let values = matrix
+        .lines()
+        .filter_map(|row| row.split_once(':'))
+        .flat_map(|(_, row)| row.split_whitespace())
+        .map(|value| value.parse::<i32>().ok());
+    !values.eq([65536, 0, 0, 0, 65536, 0, 0, 0, 1 << 30].map(Some))
 }
 
 fn run(mut cmd: Command, stop: &AtomicBool) -> io::Result<Vec<u8>> {
@@ -199,10 +232,7 @@ pub fn process(
         || !matches!(video.pix_fmt.as_deref(), Some("yuv420p" | "yuvj420p"))
         || w % 2 != 0
         || h % 2 != 0
-        || video
-            .side_data_list
-            .iter()
-            .any(|s| s["side_data_type"] == "Display Matrix")
+        || video.side_data_list.iter().any(changes_display)
     {
         return Err(io::Error::other(
             "Unsupported video layout; expected an unrotated H.264 4:2:0 camera recording",
@@ -214,11 +244,8 @@ pub fn process(
     // Some camera MP4 indexes point to undecodable frames near the end.
     // Output-side seeking decodes from the previous frames for an accurate preview.
     if let Output::Preview(moment) = destination {
-        let seconds = probe
-            .format
-            .duration
-            .parse::<f64>()
-            .map_err(io::Error::other)?;
+        // Without a valid duration only the first frame can be located.
+        let seconds = probe.format.seconds().unwrap_or_default();
         cmd.arg("-ss").arg(format!(
             "{:.3}",
             match moment {
@@ -259,21 +286,20 @@ pub fn process(
             "-c:a",
             "copy",
         ]);
-        let seconds = probe
-            .format
-            .duration
-            .parse::<f64>()
-            .map_err(io::Error::other)?;
         let rate = video
             .bit_rate
             .as_deref()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|&r| r > 0)
-            .unwrap_or_else(|| {
-                (std::fs::metadata(source).map(|m| m.len()).unwrap_or(0) as f64 * 8.0 / seconds)
-                    as u64
+            .or_else(|| {
+                let seconds = probe.format.seconds()?;
+                let bits = std::fs::metadata(source).ok()?.len() as f64 * 8.;
+                let estimate = bits / seconds;
+                (1.0..u64::MAX as f64)
+                    .contains(&estimate)
+                    .then_some(estimate as u64)
             });
-        if rate > 0 {
+        if let Some(rate) = rate {
             cmd.arg("-maxrate")
                 .arg(rate.to_string())
                 .arg("-bufsize")
@@ -322,4 +348,32 @@ pub fn process(
         ]);
     }
     run(cmd, stop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_handles_missing_duration_and_distinguishes_mirrors_from_identity() {
+        for json in [r#"{}"#, r#"{"duration":"0"}"#, r#"{"duration":"NaN"}"#] {
+            assert_eq!(
+                serde_json::from_str::<Format>(json).unwrap().seconds(),
+                None
+            );
+        }
+        let mut data = serde_json::json!({
+            "side_data_type":"Display Matrix", "rotation":0,
+            "displaymatrix":"00000000: 65536 0 0\n00000001: 0 65536 0\n00000002: 0 0 1073741824"
+        });
+        assert!(!changes_display(&data));
+        data["displaymatrix"] = data["displaymatrix"]
+            .as_str()
+            .unwrap()
+            .replacen("65536", "-65536", 1)
+            .into();
+        assert!(changes_display(&data));
+        data["rotation"] = 90.into();
+        assert!(changes_display(&data));
+    }
 }
