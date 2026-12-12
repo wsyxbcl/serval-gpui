@@ -155,11 +155,7 @@ pub(super) fn restore_capture_exif(
     let tiff = tiff.into_inner();
     let size = u16::try_from(tiff.len() + 8)
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "EXIF segment too large"))?;
-    let insertion = if clean.get(2..4) == Some(&[0xff, 0xe0]) {
-        20
-    } else {
-        2
-    };
+    let insertion = super::jpeg::metadata_offset(&clean)?;
     clean.splice(
         insertion..insertion,
         [0xff, 0xe1]
@@ -175,6 +171,52 @@ pub(super) fn restore_capture_exif(
 mod tests {
     use super::*;
     use exif::{Field, Value};
+
+    #[test]
+    fn rotated_pixels_are_not_rotated_twice_and_reused_ifds_are_handled() {
+        use crate::redaction::picture::{Picture, export_jpeg};
+        // Big-endian TIFF, one orientation field (6), then the next IFD pointer.
+        let mut tiff = vec![
+            0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
+        ];
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode_image(&image::RgbImage::new(8, 12))
+            .unwrap();
+        let at = super::super::jpeg::metadata_offset(&jpeg).unwrap();
+        let insert = |tiff: &[u8]| {
+            let mut src = jpeg.clone();
+            src.splice(
+                at..at,
+                [0xff, 0xe1, 0, 34]
+                    .into_iter()
+                    .chain(*b"Exif\0\0")
+                    .chain(tiff.iter().copied()),
+            );
+            src
+        };
+        let out = export_jpeg(
+            &insert(&tiff),
+            Default::default(),
+            Picture::Crop {
+                top: 0,
+                bottom: 2500,
+            },
+        )
+        .unwrap();
+        let frame = image::load_from_memory(&out).unwrap();
+        assert_eq!((frame.width(), frame.height()), (12, 6));
+        assert!(matches!(
+            Reader::new().read_from_container(&mut Cursor::new(out)),
+            Err(exif::Error::NotFound(_))
+        ));
+
+        // UVL7 points back to an already visited IFD. Do not invent a missing time.
+        *tiff.last_mut().unwrap() = 8;
+        let reused = insert(&tiff);
+        assert!(keep_capture_exif(&reused, false).is_ok());
+        assert!(keep_capture_exif(&reused, true).is_err());
+    }
 
     #[test]
     fn a_private_comment_is_removed_while_orientation_survives_both_time_choices() {
@@ -202,11 +244,11 @@ mod tests {
         let mut tiff = Cursor::new(Vec::new());
         writer.write(&mut tiff, false).unwrap();
         let data = tiff.into_inner();
-        let mut jpeg = vec![255, 216, 255, 225];
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
         jpeg.extend(((data.len() + 8) as u16).to_be_bytes());
         jpeg.extend(b"Exif\0\0");
         jpeg.extend(data);
-        jpeg.extend([255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 17, 255, 217]);
+        jpeg.extend([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 17, 0xff, 0xd9]);
         for keep_time in [true, false] {
             let out = keep_capture_exif(&jpeg, keep_time).unwrap();
             let exif = Reader::new()

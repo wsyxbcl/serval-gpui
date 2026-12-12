@@ -9,6 +9,22 @@ fn invalid() -> Error {
     )
 }
 
+/// Insert APP1 after the optional APP0 segment, whose length includes its size field.
+pub(super) fn metadata_offset(jpeg: &[u8]) -> Result<usize> {
+    if !jpeg.starts_with(&[0xff, 0xd8]) {
+        return Err(invalid());
+    }
+    if jpeg.get(2..4) != Some(&[0xff, 0xe0]) {
+        return Ok(2);
+    }
+    let size = jpeg.get(4..6).ok_or_else(invalid)?;
+    let length = usize::from(u16::from_be_bytes([size[0], size[1]]));
+    if length < 2 || jpeg.get(4 + length) != Some(&0xff) {
+        return Err(invalid());
+    }
+    Ok(4 + length)
+}
+
 pub fn clean_segments(input: &[u8]) -> Result<Vec<u8>> {
     filter_segments(input, false)
 }
@@ -99,20 +115,20 @@ mod tests {
     }
     #[test]
     fn removes_thumbnail_inter_scan_comments_and_trailer() {
-        let mut src = vec![255, 216];
+        let mut src = vec![0xff, 0xd8];
         segment(&mut src, 0xe0, b"JFIF\0\x01\x01\0\0\x01\0\x01\x01\x01GPS");
         segment(&mut src, 0xda, &[1, 1, 0, 0, 63, 0]);
-        src.extend([23, 255, 0, 17, 255, 208]);
+        src.extend([23, 0xff, 0, 17, 0xff, 0xd0]);
         segment(&mut src, 0xfe, b"location");
         segment(&mut src, 0xda, &[1, 1, 0, 0, 63, 0]);
-        src.extend([31, 255, 217, 42]);
+        src.extend([31, 0xff, 0xd9, 42]);
         let out = clean_segments(&src).unwrap();
         assert_eq!(&out[4..6], &[0, 16]);
         assert_eq!(&out[18..20], &[0, 0]);
         assert!(!out.windows(3).any(|w| w == b"GPS"));
         assert!(!out.windows(8).any(|w| w == b"location"));
-        assert!(out.windows(6).any(|w| w == [23, 255, 0, 17, 255, 208]));
-        assert!(out.ends_with(&[31, 255, 217]));
+        assert!(out.windows(6).any(|w| w == [23, 0xff, 0, 17, 0xff, 0xd0]));
+        assert!(out.ends_with(&[31, 0xff, 0xd9]));
         assert!(clean_segments(&src[..src.len() - 2]).is_err());
     }
 }

@@ -78,12 +78,26 @@ fn rebuild(xml: &[u8], keep: Metadata, picture_edit: bool) -> io::Result<Option<
     let xml = std::str::from_utf8(xml)
         .map_err(io::Error::other)?
         .trim_matches(|c: char| c == '\0' || c == '\u{feff}' || c.is_whitespace());
+    // Some writers put an XML declaration inside the xpacket wrapper.
+    let xml = if let Some(packet) = xml.strip_prefix("<?xpacket ") {
+        packet
+            .split_once("?>")
+            .ok_or_else(|| io::Error::other("Incomplete XMP wrapper"))?
+            .1
+            .trim_start()
+    } else {
+        xml
+    };
     let doc = roxmltree::Document::parse(xml).map_err(io::Error::other)?;
     if !doc.descendants().any(|n| n.has_tag_name((RDF, "RDF"))) {
         return Err(io::Error::other("Invalid embedded RDF"));
     }
     if keep.advanced {
-        let mut remove = Vec::new();
+        let mut remove: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.is_comment() || n.is_pi())
+            .map(|n| n.range())
+            .collect();
         for node in doc.descendants().filter(|n| n.is_element()) {
             let name = node.tag_name().name();
             if picture_edit
@@ -114,6 +128,8 @@ fn rebuild(xml: &[u8], keep: Metadata, picture_edit: bool) -> io::Result<Option<
                                 | "ImageLength"
                                 | "PixelXDimension"
                                 | "PixelYDimension"
+                                | "SubjectArea"
+                                | "SubjectLocation"
                         ))
             };
             // rdf:Description is a structural element; dc:description is free text.
@@ -135,9 +151,13 @@ fn rebuild(xml: &[u8], keep: Metadata, picture_edit: bool) -> io::Result<Option<
             }
         }
         cleaned.push_str(&xml[pos..]);
+        let checked = roxmltree::Document::parse(&cleaned).map_err(io::Error::other)?;
+        if !checked.descendants().any(|n| n.has_tag_name((RDF, "RDF"))) {
+            return Err(io::Error::other("Missing RDF after XMP filtering"));
+        }
         return Ok(Some(cleaned.into_bytes()));
     }
-    let mut tags = Vec::<(String, String)>::new();
+    let mut tags = Vec::<Vec<&str>>::new();
     let mut rating = None;
     let mut dates = std::collections::BTreeMap::new();
     for desc in doc
@@ -193,16 +213,15 @@ fn rebuild(xml: &[u8], keep: Metadata, picture_edit: bool) -> io::Result<Option<
                 .flat_map(|n| n.children())
                 .filter(|n| n.has_tag_name((RDF, "li")))
             {
-                let Some((group, value)) = li.text().and_then(|s| s.split_once(sep)) else {
-                    continue;
-                };
-                if (group == "Species" && keep.species || group == "Individual" && keep.individual)
-                    && !value.is_empty()
+                let Some(text) = li.text() else { continue };
+                let path: Vec<_> = text.split(sep).collect();
+                if path.len() >= 2
+                    && ((path[0] == "Species" && keep.species)
+                        || (path[0] == "Individual" && keep.individual))
+                    && path.iter().all(|part| !part.is_empty())
+                    && !tags.contains(&path)
                 {
-                    let entry = (group.to_owned(), value.to_owned());
-                    if !tags.contains(&entry) {
-                        tags.push(entry);
-                    }
+                    tags.push(path);
                 }
             }
         }
@@ -211,7 +230,7 @@ fn rebuild(xml: &[u8], keep: Metadata, picture_edit: bool) -> io::Result<Option<
         return Ok(None);
     }
     let mut xml = format!(
-        r#"<rdf:RDF xmlns:rdf="{RDF}" xmlns:lr="{LR}" xmlns:digiKam="{DK}" xmlns:xmp="{XMP}" xmlns:dc="{DC}" xmlns:exif="{EXIF}"><rdf:Description rdf:about="">"#
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="{RDF}" xmlns:lr="{LR}" xmlns:digiKam="{DK}" xmlns:xmp="{XMP}" xmlns:dc="{DC}" xmlns:exif="{EXIF}"><rdf:Description rdf:about="">"#
     );
     for (tag, date) in dates {
         xml.push_str(&format!("<{tag}>{date}</{tag}>"));
@@ -222,25 +241,22 @@ fn rebuild(xml: &[u8], keep: Metadata, picture_edit: bool) -> io::Result<Option<
     xml.push_str(&array(
         "lr:hierarchicalSubject",
         "Bag",
-        &tags
-            .iter()
-            .map(|(k, v)| format!("{k}|{v}"))
-            .collect::<Vec<_>>(),
+        &tags.iter().map(|path| path.join("|")).collect::<Vec<_>>(),
     ));
     xml.push_str(&array(
         "digiKam:TagsList",
         "Seq",
-        &tags
-            .iter()
-            .map(|(k, v)| format!("{k}/{v}"))
-            .collect::<Vec<_>>(),
+        &tags.iter().map(|path| path.join("/")).collect::<Vec<_>>(),
     ));
     xml.push_str(&array(
         "dc:subject",
         "Bag",
-        &tags.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>(),
+        &tags
+            .iter()
+            .map(|path| path.last().unwrap().to_string())
+            .collect::<Vec<_>>(),
     ));
-    xml.push_str("</rdf:Description></rdf:RDF>");
+    xml.push_str("</rdf:Description></rdf:RDF></x:xmpmeta>");
     Ok(Some(xml.into_bytes()))
 }
 
@@ -255,8 +271,8 @@ pub(super) fn restore(
     }
     let mut pos = 2;
     let mut seen = false;
-    while input.get(pos) == Some(&255) {
-        while input.get(pos) == Some(&255) {
+    while input.get(pos) == Some(&0xff) {
+        while input.get(pos) == Some(&0xff) {
             pos += 1;
         }
         let Some(&marker) = input.get(pos) else {
@@ -283,14 +299,10 @@ pub(super) fn restore(
                 if let Some(packet) = rebuild(xml, keep, edited)? {
                     let n =
                         u16::try_from(2 + HEADER.len() + packet.len()).map_err(io::Error::other)?;
-                    let at = if out.get(2..4) == Some(&[255, 224]) {
-                        4 + u16::from_be_bytes([out[4], out[5]]) as usize
-                    } else {
-                        2
-                    };
+                    let at = super::jpeg::metadata_offset(out)?;
                     out.splice(
                         at..at,
-                        [255, 225]
+                        [0xff, 0xe1]
                             .into_iter()
                             .chain(n.to_be_bytes())
                             .chain(HEADER.iter().copied())
@@ -310,7 +322,7 @@ mod tests {
     #[test]
     fn remove_keeps_labels_but_eliminates_nested_and_attribute_locations() {
         let source = format!(
-            r#"<r:RDF xmlns:r="{RDF}" xmlns:e="{EXIF}" xmlns:l="{LR}"><r:Description e:GPSLatitude="private"><e:GPSLongitude>private</e:GPSLongitude><l:hierarchicalSubject><r:Bag><r:li>Species|Fox</r:li></r:Bag></l:hierarchicalSubject></r:Description></r:RDF>"#
+            r#"<r:RDF xmlns:r="{RDF}" xmlns:e="{EXIF}" xmlns:l="{LR}"><r:Description e:SubjectArea="private" e:GPSLatitude="private"><!--private--><e:GPSLongitude>private</e:GPSLongitude><l:hierarchicalSubject><r:Bag><r:li>Species|Fox</r:li></r:Bag></l:hierarchicalSubject></r:Description></r:RDF>"#
         );
         let packet = rebuild(
             source.as_bytes(),
@@ -318,7 +330,7 @@ mod tests {
                 advanced: true,
                 ..Default::default()
             },
-            false,
+            true,
         )
         .unwrap()
         .unwrap();
@@ -329,7 +341,7 @@ mod tests {
     #[test]
     fn sharing_packet_retains_selected_hierarchies_and_excludes_unrelated_values() {
         let source = format!(
-            r#"<r:RDF xmlns:r="{RDF}" xmlns:l="{LR}" xmlns:x="{XMP}"><r:Description x:Rating="3.0"><l:hierarchicalSubject><r:Bag><r:li>Species|A&amp;B</r:li><r:li>Individual|F01</r:li><r:li>Location|private</r:li></r:Bag></l:hierarchicalSubject></r:Description></r:RDF>"#
+            r#"<r:RDF xmlns:r="{RDF}" xmlns:l="{LR}" xmlns:x="{XMP}"><r:Description x:Rating="3.0"><l:hierarchicalSubject><r:Bag><r:li>Species|Mammal|A&amp;B</r:li><r:li>Individual|F01</r:li><r:li>Location|private</r:li></r:Bag></l:hierarchicalSubject></r:Description></r:RDF>"#
         );
         let packet = rebuild(
             source.as_bytes(),
@@ -343,8 +355,9 @@ mod tests {
         .unwrap();
         let text = std::str::from_utf8(&packet).unwrap();
         assert!(
-            text.contains("Species|A&amp;B")
-                && text.contains("Species/A&amp;B")
+            text.contains("Species|Mammal|A&amp;B")
+                && text.contains("Species/Mammal/A&amp;B")
+                && text.contains(">A&amp;B<")
                 && text.contains(">3<")
         );
         assert!(!text.contains("F01") && !text.contains("private"));
