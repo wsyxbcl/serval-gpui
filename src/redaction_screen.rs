@@ -48,7 +48,7 @@ pub struct Redaction {
     summary: String,
     preview: Option<Preview>,
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
-    previewing: bool,
+    preview_stop: Option<Arc<AtomicBool>>,
     jpeg_cache: Option<JpegCache>,
     sample: Option<PathBuf>,
     moment: video::Moment,
@@ -58,9 +58,9 @@ pub struct Redaction {
 impl Redaction {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            custom: Some(cx.new(|cx| {
-                InputState::new(window, cx).placeholder("0, 3   /   15.62, 97.22, 39.07, 100")
-            })),
+            custom: Some(
+                cx.new(|cx| InputState::new(window, cx).placeholder("0, 3   /   10, 90, 40, 100")),
+            ),
             ..Default::default()
         }
     }
@@ -69,6 +69,9 @@ impl Redaction {
         self.reset_result(cx);
     }
     fn reset_result(&mut self, cx: &mut Context<Self>) {
+        if let Some(stop) = self.preview_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         self.drag = None;
         self.preview = None;
         self.summary.clear();
@@ -99,8 +102,9 @@ impl Redaction {
             .global::<Settings>()
             .value("redaction.tools")
             .map(PathBuf::from);
-        self.previewing = true;
         self.reset_result(cx);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.preview_stop = Some(stop.clone());
         cx.spawn_in(window, async move |this, cx| {
             let path = match picked {
                 Some(picked) => picked
@@ -111,6 +115,7 @@ impl Redaction {
                     .and_then(|paths| paths.into_iter().next()),
                 None => sample,
             };
+            let worker_stop = stop.clone();
             let result = if let Some(path) = path {
                 Some(
                     cx.background_executor()
@@ -129,7 +134,7 @@ impl Redaction {
                                     video::Output::Preview(moment),
                                     picture,
                                     metadata,
-                                    &AtomicBool::new(false),
+                                    &worker_stop,
                                 )?;
                                 if bytes.is_empty() {
                                     return Err(std::io::Error::other("No preview frame decoded"));
@@ -193,7 +198,10 @@ impl Redaction {
                 None
             };
             let _ = this.update(cx, |view, cx| {
-                view.previewing = false;
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                view.preview_stop = None;
                 match result {
                     Some(Ok(mut preview)) => {
                         view.jpeg_cache = preview.jpeg.take();
@@ -303,7 +311,7 @@ impl Redaction {
 }
 impl Render for Redaction {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.stop.is_some() || self.previewing;
+        let busy = self.stop.is_some() || self.preview_stop.is_some();
         let files = Button::new("redact-files")
             .outline()
             .disabled(busy)
@@ -474,16 +482,6 @@ impl Render for Redaction {
                     bottom: 300,
                 },
             ),
-            (
-                "mask",
-                t("遮挡 UVL7 坐标与海拔", "Mask UVL7 coordinates and altitude"),
-                Picture::Mask {
-                    left: 1562,
-                    top: 9722,
-                    right: 3907,
-                    bottom: 10000,
-                },
-            ),
         ];
         let picture = choices.into_iter().map(|(id, label, picture)| {
             let button = Button::new(id).label(label).disabled(busy);
@@ -588,8 +586,8 @@ impl Render for Redaction {
         page = page.child(
             Button::new("redact-preview")
                 .outline()
-                .disabled(busy)
-                .label(if self.previewing {
+                .disabled(self.stop.is_some())
+                .label(if self.preview_stop.is_some() {
                     t("正在生成预览…", "Preparing preview…")
                 } else {
                     t("选择样片预览…", "Preview a sample…")
@@ -640,7 +638,7 @@ impl Render for Redaction {
                     ]
                     .into_iter()
                     .map(|(moment, id, label)| {
-                        let b = Button::new(id).label(label).disabled(busy);
+                        let b = Button::new(id).label(label).disabled(self.stop.is_some());
                         (if self.moment == moment {
                             b.primary()
                         } else {

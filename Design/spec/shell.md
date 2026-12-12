@@ -31,7 +31,7 @@ Commands grouped by kind of work. Labels are the task, not the CLI name:
 | | 路径对齐 Align paths | `align` |
 | 工具 Tools | XMP 删除 Remove XMP | `xmp remove` |
 | | 物种名替换 Translate species | `translate` |
-| | 媒体脱敏 Media redaction | Export selected JPEG/MP4 files or a folder into a separate directory. One manual metadata and picture rule applies to the batch and its sample preview. Clicking a crop line removes the area above or below it. JPEG metadata-only edits retain the compressed image; video exports re-encode. |
+| | 媒体脱敏 Media redaction | Export selected JPEG/MP4 files or a folder into a separate directory. One manual metadata and picture rule applies to the batch and its sample preview. A new preview supersedes pending previews. Duplicate names in a selection receive numbered suffixes. Existing outputs are skipped. Clicking a crop line removes the area above or below it. JPEG metadata-only edits retain the compressed image; video exports re-encode. |
 | | (later) 添加水印 Watermark, Agent | — |
 | (bottom) | 设置 Settings | |
 
