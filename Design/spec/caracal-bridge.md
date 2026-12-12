@@ -46,8 +46,25 @@ https://caracal.hinature.cn/#<mode>&table=<path>&source=<base>
   development). Responses carry `Access-Control-Allow-Origin` for that origin, `Vary: Origin`,
   `Access-Control-Allow-Private-Network: true` on preflights, and expose `Content-Range`, `Content-Length`,
   `Accept-Ranges`.
-- For handoff-enabled sessions, GET table records a snapshot of each eligible existing sidecar (canonical path, filesystem modification time and SHA-256 digest) and returns X-Caracal-View. Reopening the table invalidates the old view.
-- POST apply requires the session token, allowed Origin and X-Caracal-View. It accepts JSON containing the edited CSV and a per-media-path list of changed fields from species, individual and rating. Waxbill projects all rows for each file into a private CSV, runs Serval xmp write --dry-run and displays paths, values and commands in a native confirmation. A cancelled dialog, revoked session, missing or changed sidecar prevents writing. Results list applied and retry paths separately. Opening a writable table reads each unique eligible sidecar. Before preview and again after confirmation, Waxbill compares the submitted files with their snapshots. The native prompt covers up to eight eligible files per request; remaining edits are returned for retry. Reloading the table or revoking the session during confirmation invalidates pending writes. Requests are limited to 16 MiB. No browser endpoint confirms a write.
+- A writable session advertises `capabilities.batchWriteback: true` in `GET info`. Require the
+  `X-Caracal-View` response header on `GET table` for the active view. Loading a table indexes authorized paths
+  from the CSV without accessing sidecars. Reloading invalidates pending approvals for the previous view.
+- `POST apply` requires the session token, an allowed Origin and the current view header. Send up to 16 MiB
+  of JSON with `csv` (all observation rows of the edited files) and `fields` (media path to changed column
+  names). Allowed fields are species, individual and rating. Unknown files or fields and duplicate targets
+  invalidate the request. Empty edits cannot clear a field. A rating of zero removes the rating.
+- Waxbill resolves only submitted files and asks once on a temporary, read-only XMP Update page.
+  The page shows target values and file checks. It preserves the manual form. Cancel, navigation away,
+  revocation, a table reload or a five-minute approval timeout prevents a pending write. Busy requests fail.
+  Only native approval can start the child process. Once started, let the batch finish.
+- Waxbill rechecks target paths, then sends one JSON line per eligible sidecar to one
+  `serval xmp set --progress json --backup each` process. The approved fields replace the corresponding
+  values, including complete species and individual lists. No content snapshot or `expect` check is made.
+  Changes to the same fields from other software may be overwritten. Source CSVs remain unchanged.
+- `results[]` retains the original media key in `path`, with `status`, `code` and `detail`.
+  Applied codes are `written` and `already`. Retry codes include `invalid`, `missing`, `failed`, `cancelled`,
+  `conflict` and `unverified`. A missing or ambiguous receipt requires verification before retrying.
+  Keep edits made after submission pending. The previous eight-file limit applies only to older Waxbill builds.
 - Switching the bridge off in Settings ends every session at once (their tokens get 403), not only future links.
 - Eight worker threads answer all requests (a bound on what a slow NAS can pile up). `missing` runs one scan
   at a time, and an answer is reused for 10 seconds.

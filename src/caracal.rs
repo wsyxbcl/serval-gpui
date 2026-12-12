@@ -3,10 +3,12 @@
 //! never leaves the browser), and, with the bridge on, where Waxbill serves the table and its media.
 
 use crate::bridge::Bridge;
-use crate::i18n::t;
-use gpui_kit::{App, AppContext, PromptLevel};
+use gpui_kit::{App, Global};
 use std::path::Path;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
+
+pub struct Inbox(pub async_channel::Sender<crate::writeback::Request>);
+impl Global for Inbox {}
 
 pub const URL: &str = "https://caracal.hinature.cn";
 
@@ -82,6 +84,7 @@ pub fn bridge_enabled(cx: &App) -> bool {
 
 /// Open `table` in Caracal, served by the bridge when it is on (started on first use).
 pub fn open(mode: Mode, table: &Path, cx: &mut App) {
+    let start = std::time::Instant::now();
     let source = bridge_enabled(cx)
         .then(|| {
             if !cx.has_global::<Bridge>() {
@@ -98,45 +101,15 @@ pub fn open(mode: Mode, table: &Path, cx: &mut App) {
             else {
                 return Some(bridge.share(table));
             };
-            let (requests, receive) = async_channel::bounded::<(String, mpsc::Sender<bool>)>(1);
-            cx.spawn(async move |cx| {
-                while let Ok((detail, answer)) = receive.recv().await {
-                    let handle = cx.update(|cx| cx.windows().into_iter().next());
-                    let prompt = handle.and_then(|h| {
-                        cx.update_window(h, |_, window, cx| {
-                            window.activate_window();
-                            window.prompt(
-                                PromptLevel::Warning,
-                                t(
-                                    "将 Caracal 的编辑写入 XMP 文件？",
-                                    "Write these Caracal edits to XMP sidecars?",
-                                ),
-                                Some(&detail),
-                                &[t("取消", "Cancel"), t("应用到文件", "Apply to files")],
-                                cx,
-                            )
-                        })
-                        .ok()
-                    });
-                    let approved = if let Some(prompt) = prompt {
-                        matches!(prompt.await, Ok(1))
-                    } else {
-                        false
-                    };
-                    let _ = answer.send(approved);
-                }
-            })
-            .detach();
-            let handler = crate::writeback::Writer::new(table, program, move |detail| {
-                let (answer, decision) = mpsc::channel();
-                requests.try_send((detail, answer)).is_ok()
-                    && decision
-                        .recv_timeout(std::time::Duration::from_secs(300))
-                        .unwrap_or(false)
-            });
+            let handler =
+                crate::writeback::Writer::new(table, program, cx.global::<Inbox>().0.clone());
             Some(bridge.share_session(table, Some(Arc::new(handler))))
         })
         .flatten();
+    crate::log::line(format!(
+        "Caracal browser launch prepared in {:?}",
+        start.elapsed()
+    ));
     cx.open_url(&link(mode, table, source.as_deref()));
 }
 

@@ -56,6 +56,7 @@ pub const DESIGN_STATES: &[&str] = &[
     "capture-ready",
     "volunteer-progress",
     "media-redaction",
+    "caracal-writeback",
     "extract-events",
     "extract-from-data",
     "extract-keep-dirs",
@@ -87,6 +88,7 @@ pub struct Waxbill {
     pub(crate) progress: Entity<crate::progress::Progress>,
     browse: Entity<crate::browse::Browse>,
     update: Entity<UpdateForm>,
+    pub(crate) handoff: Option<crate::writeback_screen::Page>,
     /// The choice in the conflicts dialog: skip, replace or rename (questions.md §3).
     pub(crate) conflict_choice: usize,
     /// The identified-species question while it is open: the checked species (questions.md §4).
@@ -166,7 +168,9 @@ impl Waxbill {
         .collect();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        Self::listen_for_edits(window, cx);
         let mut app = Waxbill {
+            handoff: None,
             screen: ScreenId::Observe,
             observe,
             capture,
@@ -210,6 +214,11 @@ impl Waxbill {
             version: version.into(),
         };
         match design_state {
+            Some("caracal-writeback") => {
+                app.screen = ScreenId::XmpUpdate;
+                app.handoff = Some(crate::writeback_screen::Page::example());
+                app.serval = example_serval("0.8.3-rc.2", "serval");
+            }
             Some("media-redaction") => app.screen = ScreenId::Redaction,
             Some(state @ ("volunteer-progress" | "extract-events")) => {
                 let path = launch.open.unwrap_or_else(|| {
@@ -358,13 +367,13 @@ impl Waxbill {
                     let has = |help: &str, flag: &str| help.split_whitespace().any(|s| s == flag);
                     let events = has(&help(&["extract", "--help"]), "--unit");
                     let observe = help(&["observe", "--help"]);
-                    let write = help(&["xmp", "write", "--help"]);
+                    let set = help(&["xmp", "set", "--help"]);
                     (
                         status,
                         events,
                         has(&observe, "--files-from"),
                         has(&observe, "--gps"),
-                        has(&write, "--dry-run") && has(&write, "--fields"),
+                        has(&set, "--backup") && has(&set, "--progress"),
                     )
                 })
                 .await;
@@ -458,8 +467,23 @@ impl Waxbill {
         .detach();
     }
 
+    pub(crate) fn tools_busy(&self, cx: &App) -> bool {
+        self.progress.read(cx).busy || self.redaction.read(cx).stop.is_some()
+    }
+    pub(crate) fn page_top(&self) {
+        self.page_scroll.set_offset(point(px(0.), px(0.)));
+    }
     /// Show a screen; it is also where the next launch opens.
     pub(crate) fn go(&mut self, screen: ScreenId, cx: &mut Context<Self>) {
+        if let Some(page) = &self.handoff {
+            if page.writing() {
+                return;
+            }
+            if let Some(page) = self.handoff.take() {
+                let _ = page.answer.send(crate::writeback::Decision::Cancel);
+            }
+            self.page_top();
+        }
         // Each screen opens at its top (its results, if any), not where the last screen was scrolled to.
         if self.screen != screen {
             self.page_scroll.set_offset(point(px(0.), px(0.)));
@@ -486,7 +510,7 @@ impl Waxbill {
 
     /// Run bar button and Ctrl+Enter: run the current screen's command, or stop it while it runs.
     fn run_or_stop(&mut self, cx: &mut Context<Self>) {
-        if self.run_question_open() {
+        if self.handoff.is_some() || self.run_question_open() {
             return;
         }
         if self.running_screen() == Some(self.screen) {
@@ -793,6 +817,9 @@ impl Waxbill {
     }
 
     fn form(&self) -> Option<Form> {
+        if self.handoff.is_some() {
+            return None;
+        }
         self.form_of(self.screen)
     }
 
@@ -1113,7 +1140,9 @@ impl Waxbill {
     fn render_screen(&self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens().clone();
         let form = self.form();
-        let content = if self.screen == ScreenId::Redaction {
+        let content = if let Some(page) = &self.handoff {
+            self.render_handoff(page, cx)
+        } else if self.screen == ScreenId::Redaction {
             v_flex()
                 .gap(tokens.px("space-5"))
                 .child(self.render_heading(

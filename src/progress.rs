@@ -138,7 +138,7 @@ pub struct Progress {
     root: Option<PathBuf>,
     results: Option<Results>,
     expanded: BTreeSet<PathBuf>,
-    busy: bool,
+    pub(crate) busy: bool,
     status: String,
     error: Option<String>,
 }

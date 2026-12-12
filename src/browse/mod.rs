@@ -803,8 +803,8 @@ impl Render for Browse {
             self.action(
                 t("在 Caracal 中查看和编辑", "View and edit in Caracal"),
                 t(
-                    "在浏览器中打开所选：查看、评分、修改物种后导出 tags.csv，再回到这里「应用表格到文件」。",
-                    "Opens the choice in Caracal in the browser: view, rate and fix species, export tags.csv, then come back here to write the table into the files.",
+                    "在浏览器中查看和编辑。可将修改交给 Waxbill 确认写入 XMP，或下载表格。",
+                    "View and edit in the browser. Send edits to Waxbill for confirmation or download the table.",
                 ),
                 Button::new("open-caracal")
                     .outline()

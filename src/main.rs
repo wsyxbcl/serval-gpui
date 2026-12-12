@@ -28,6 +28,7 @@ mod settings_screen;
 mod table;
 mod theme;
 mod writeback;
+mod writeback_screen;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::theme::ThemeMode;

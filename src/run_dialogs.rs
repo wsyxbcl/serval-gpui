@@ -249,6 +249,12 @@ impl Waxbill {
 
     /// The window is being closed: go ahead unless a command runs, else ask.
     pub(crate) fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.handoff.as_ref().is_some_and(|p| p.writing()) {
+            return false;
+        }
+        if self.handoff.is_some() {
+            self.dismiss_handoff(cx);
+        }
         if self.running_screen().is_none() {
             return true;
         }

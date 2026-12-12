@@ -17,7 +17,7 @@ on top of Serval. Waxbill now **chooses**; other tools **show**:
   decodes photos and plays MP4/MOV. Its review panel is Caracal's work.
 - **The file manager** shows a chosen set as a folder (Windows first: Explorer thumbnails, Photos, the system
   player).
-- **Serval** writes: an edited table goes back into the XMP files with `xmp write`.
+- **Serval** writes downloaded tables with `xmp write`. Direct [Caracal submissions](caracal-bridge.md) use `xmp set` after a native preview.
 
 The table is the working document; the XMP files are updated deliberately, with a preview.
 

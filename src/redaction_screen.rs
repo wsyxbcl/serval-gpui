@@ -44,7 +44,7 @@ pub struct Redaction {
     metadata: maze_serval_gpui::redaction::labels::Metadata,
     picture: Picture,
     custom: Option<Entity<InputState>>,
-    stop: Option<Arc<AtomicBool>>,
+    pub(crate) stop: Option<Arc<AtomicBool>>,
     summary: String,
     preview: Option<Preview>,
     drag: Option<(Point<Pixels>, Point<Pixels>)>,

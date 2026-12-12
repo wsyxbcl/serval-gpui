@@ -426,6 +426,7 @@ fn handle(mut request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
             let body = if endpoint == "info" {
                 serde_json::json!({
                     "bridge": 1,
+                    "capabilities": {"batchWriteback": session.handoff.is_some()},
                     "waxbill": env!("CARGO_PKG_VERSION"),
                     "table": session.table.to_string_lossy(),
                 })
@@ -444,8 +445,14 @@ fn handle(mut request: Request, sessions: &Mutex<VecDeque<Arc<Session>>>) {
         }
         // As UTF-8 whatever the table is stored as (Excel's GBK, UTF-16), so its paths match what media accepts.
         "table" => {
+            let started = Instant::now();
             return match crate::repair::text(&session.table) {
                 Ok(text) => {
+                    crate::log::line(format!(
+                        "Caracal CSV read: {} bytes in {:?}",
+                        text.len(),
+                        started.elapsed()
+                    ));
                     let view = if *request.method() == Method::Get {
                         session.handoff.as_ref().and_then(|h| h.open_table(&text))
                     } else {
