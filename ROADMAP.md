@@ -16,7 +16,7 @@ Rules:
 - [x] Harden batch naming, preview cancellation, JPEG metadata and MP4 export for 2.1.0-rc.3.
 - [ ] Verify MP4 preview, export and cancellation on Windows with local FFmpeg tools.
 
-- [x] Prepare the Caracal writeback test build with optional GPS observation and content-checked sidecar snapshots.
+- [x] Prepare Waxbill 2.1.0-rc.4 with path-only indexing, a single native Caracal confirmation, one Serval xmp set process and per-file receipts.
 - [ ] Verify Edge local network permission and native approval/cancellation on Windows.
 - [x] Expose a manual Windows release build that shares the Windows job with multi-platform releases.
 

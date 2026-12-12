@@ -3867,7 +3867,7 @@ dependencies = [
 
 [[package]]
 name = "maze-serval-gpui"
-version = "2.1.0-rc.3"
+version = "2.1.0-rc.4"
 dependencies = [
  "async-channel",
  "chrono",
@@ -3882,7 +3882,6 @@ dependencies = [
  "roxmltree 0.21.1",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "tiny_http",
  "windows-sys 0.59.0",
