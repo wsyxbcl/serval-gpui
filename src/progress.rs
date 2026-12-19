@@ -413,19 +413,32 @@ impl Render for Progress {
             );
         }
 
+        let drop_tint = tokens.color("segmented-active-bg");
+        let drop_accent = tokens.color("accent");
         let mut page = v_flex().gap(tokens.px("space-5")).child(
             card(cx)
-                .child(field(t("任务文件夹", "Task folder"), cx).child(path_row))
+                .child(
+                    field(t("任务文件夹", "Task folder"), cx)
+                        .child(path_row)
+                        .p(px(4.))
+                        .mx(px(-4.))
+                        .rounded(tokens.px("radius-md"))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                            style.bg(drop_tint).border_color(drop_accent)
+                        })
+                        .on_drop(move |drop: &ExternalPaths, _, cx| {
+                            if let Some(path) = drop.paths().first() {
+                                target.update(cx, |view, cx| view.refresh(path.to_owned(), cx));
+                            }
+                        }),
+                )
                 .when(self.busy, |section| {
                     section.child(help_line(self.status.clone(), Tone::Quiet, cx))
                 })
                 .when_some(self.error.clone(), |section, error| {
                     section.child(help_line(error, Tone::Danger, cx))
-                })
-                .on_drop(move |drop: &ExternalPaths, _, cx| {
-                    if let Some(path) = drop.paths().first() {
-                        target.update(cx, |view, cx| view.refresh(path.to_owned(), cx));
-                    }
                 }),
         );
 

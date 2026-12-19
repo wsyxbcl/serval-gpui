@@ -21,10 +21,10 @@ use crate::settings::{Appearance, Settings};
 use crate::theme;
 use crate::theme::TokensExt;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::theme::ThemeMode;
-use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable as _, StyledExt, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, StyledExt, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -106,6 +106,8 @@ pub struct Waxbill {
     page_scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
     more_tools_open: bool,
+    command_copied: bool,
+    copy_seq: u64,
     next_run_id: u64,
     pub(crate) help: crate::help::HelpState,
     focus: FocusHandle,
@@ -192,6 +194,8 @@ impl Waxbill {
             page_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
             more_tools_open: false,
+            command_copied: false,
+            copy_seq: 0,
             next_run_id: 0,
             help: Default::default(),
             focus,
@@ -683,18 +687,40 @@ impl Waxbill {
         }
     }
 
+    fn copy_command(&mut self, command: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(command));
+        self.copy_seq += 1;
+        let seq = self.copy_seq;
+        self.command_copied = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1600))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copy_seq == seq {
+                    this.command_copied = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The run bar for the current screen: from its run if there is one, else from the form's plan.
     fn bar(&self, form: &Form, cx: &App) -> Bar {
         let plan = form.plan(cx);
         let command = crate::screens::display_command(&plan.args);
         let serval_ready = matches!(self.serval, ServalStatus::Ready { .. });
         let other_running = self.running_screen().is_some_and(|s| s != self.screen);
+        let copied = self.command_copied;
         let idle = |title: &str, detail: String, enabled: bool| Bar {
             tone: Tone::Idle,
             title: title.to_string(),
             detail,
             progress: None,
             command: command.clone(),
+            copied,
             button: t("运行", "Run"),
             shortcut: "secondary-enter",
             enabled,
@@ -748,6 +774,7 @@ impl Waxbill {
                     detail: run.progress_line(),
                     progress: Some(run.fraction()),
                     command: run.command.clone(),
+                    copied,
                     button: t("暂停", "Pause"),
                     shortcut: "secondary-.",
                     enabled: !run.stopping(),
@@ -811,6 +838,7 @@ impl Waxbill {
             } else {
                 run.command.clone()
             },
+            copied,
             button,
             shortcut: "secondary-enter",
             enabled,
@@ -889,21 +917,24 @@ impl Waxbill {
                     )
                     .child(
                         h_flex()
-                            // On Windows the title bar is a drag area; occluding it here lets clicks reach the pill and the
-                            // help button instead of grabbing the window.
+                            // On Windows the title bar is a drag area; occluding it here lets clicks reach the pill and
+                            // utility icons instead of grabbing the window.
                             .id("title-actions")
                             .occlude()
-                            .gap(tokens.px("space-2"))
+                            .items_center()
+                            .gap(tokens.px("space-1"))
                             .child(
                                 h_flex()
                                     .id("serval-pill")
+                                    .h(px(28.))
+                                    .items_center()
                                     .gap(tokens.px("space-2"))
                                     .px(tokens.px("space-3"))
-                                    .py(px(3.))
-                                    .rounded_full()
+                                    .rounded(tokens.px("radius-sm"))
                                     .bg(cx.theme().muted)
-                                    .text_size(tokens.px("text-sm"))
+                                    .text_size(tokens.px("text-xs"))
                                     .cursor_pointer()
+                                    .hover(|s| s.bg(cx.theme().border))
                                     .child(div().size(px(7.)).rounded_full().bg(dot))
                                     .child(label)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -911,30 +942,64 @@ impl Waxbill {
                                         cx.notify();
                                     })),
                             )
+                            .child(
+                                div()
+                                    .mx(px(4.))
+                                    .w(px(1.))
+                                    .h(px(14.))
+                                    .bg(cx.theme().border),
+                            )
+                            .child({
+                                let is_dark = cx.theme().mode.is_dark();
+                                crate::ui::title_icon_button(
+                                    "title-theme",
+                                    if is_dark { IconName::Sun } else { IconName::Moon },
+                                    false,
+                                    if is_dark {
+                                        t("切换到浅色模式", "Switch to light mode")
+                                    } else {
+                                        t("切换到深色模式", "Switch to dark mode")
+                                    },
+                                    cx,
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.set_appearance(
+                                        if is_dark {
+                                            Appearance::Light
+                                        } else {
+                                            Appearance::Dark
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                }))
+                            })
                             .when(has_help, |row| {
                                 row.child(
-                                    Button::new("title-help")
-                                        .ghost()
-                                        .small()
-                                        .icon(Icon::new(IconName::BookOpen))
-                                        .label(t("帮助", "Help"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toggle_help(cx)
-                                        })),
+                                    crate::ui::title_icon_button(
+                                        "title-help",
+                                        IconName::CircleQuestionMark,
+                                        self.help.open,
+                                        t("帮助 (F1)", "Help (F1)"),
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_help(cx)
+                                    })),
                                 )
                             })
                             .child(
-                                Button::new("title-settings")
-                                    .ghost()
-                                    .small()
-                                    .selected(self.screen == ScreenId::Settings)
-                                    .icon(Icon::new(IconName::Settings))
-                                    .label(t("设置", "Settings"))
-                                    .tooltip(t("设置 (Ctrl+,)", "Settings (Ctrl+,)"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.go(ScreenId::Settings, cx);
-                                        cx.notify();
-                                    })),
+                                crate::ui::title_icon_button(
+                                    "title-settings",
+                                    IconName::Settings,
+                                    self.screen == ScreenId::Settings,
+                                    t("设置 (Ctrl+,)", "Settings (Ctrl+,)"),
+                                    cx,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.go(ScreenId::Settings, cx);
+                                    cx.notify();
+                                })),
                             ),
                     ),
             )
@@ -1266,12 +1331,16 @@ impl Waxbill {
             .h_full()
             .child(body)
             .children(bar.map(|bar| {
+                let entity = cx.entity();
                 run_bar(
                     bar,
                     max_w,
                     vp.page_pad_x,
                     cx.listener(|this, _, _, cx| this.run_or_stop(cx)),
                     cx.listener(|this, _, _, cx| this.cancel(cx)),
+                    move |cmd, _, cx| {
+                        entity.update(cx, |this, cx| this.copy_command(cmd, cx));
+                    },
                     cx,
                 )
             }))

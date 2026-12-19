@@ -1,11 +1,12 @@
 //! The run bar (Design/spec/run.md §1): one calm status line on the left, quiet utility actions
-//! (copy CLI command, cancel while paused, or FFmpeg folder), and the screen's single primary button.
+//! (copy CLI command with inline confirmation, cancel while paused, or FFmpeg folder), and the
+//! screen's single primary button.
 
 use crate::i18n::t;
 use crate::theme::TokensExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{ActiveTheme, Disableable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, IconName, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -25,6 +26,8 @@ pub struct Bar {
     /// While running: the fraction done, or `None` when the total is unknown.
     pub progress: Option<Option<f32>>,
     pub command: String,
+    /// Shows inline "已复制" feedback briefly after copying the CLI command.
+    pub copied: bool,
     pub button: &'static str,
     /// The button's shortcut, as a GPUI keystroke ("secondary-enter"), or empty for none.
     pub shortcut: &'static str,
@@ -58,17 +61,19 @@ fn shortcut_hint(button: &str, shortcut: &str) -> String {
     }
 }
 
-pub fn run_bar<F, G>(
+pub fn run_bar<F, G, H>(
     bar: Bar,
     max_width: Option<Pixels>,
     pad_x: Pixels,
     on_click: F,
     on_secondary: G,
+    on_copy: H,
     cx: &App,
-) -> impl IntoElement + use<F, G>
+) -> impl IntoElement + use<F, G, H>
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     G: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    H: Fn(String, &mut Window, &mut App) + 'static,
 {
     let tokens = cx.tokens();
     let dot = match bar.tone {
@@ -81,8 +86,16 @@ where
     let command = bar.command.clone();
     let has_command = !command.is_empty();
     let running = bar.tone == Tone::Running;
-    let primary_tip = shortcut_hint(bar.button, bar.shortcut);
     let field_h = tokens.px("field-h");
+
+    // When disabled, tell the user directly why the button cannot be clicked yet.
+    let primary_tip = if bar.enabled {
+        shortcut_hint(bar.button, bar.shortcut)
+    } else if !bar.detail.is_empty() {
+        format!("{} · {}", bar.title, bar.detail)
+    } else {
+        bar.title.clone()
+    };
 
     v_flex()
         .flex_shrink_0()
@@ -133,18 +146,30 @@ where
                         .when(has_command, |row| {
                             let cmd = command.clone();
                             let tip = command.clone();
+                            let copied = bar.copied;
+                            let success = tokens.color("success");
                             row.child(
                                 Button::new("copy-command")
                                     .outline()
                                     .h(field_h)
+                                    .min_w(px(104.))
                                     .px(tokens.px("space-3"))
-                                    .label(t("复制命令", "Copy command"))
+                                    .icon(
+                                        Icon::new(if copied {
+                                            IconName::Check
+                                        } else {
+                                            IconName::Copy
+                                        })
+                                        .size(px(13.)),
+                                    )
+                                    .label(if copied {
+                                        t("已复制", "Copied")
+                                    } else {
+                                        t("复制命令", "Copy command")
+                                    })
+                                    .when(copied, |btn| btn.text_color(success))
                                     .tooltip(tip)
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            cmd.clone(),
-                                        ))
-                                    }),
+                                    .on_click(move |_, window, cx| on_copy(cmd.clone(), window, cx)),
                             )
                         })
                         .when_some(bar.secondary, |row, label| {

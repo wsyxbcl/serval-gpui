@@ -529,11 +529,13 @@ impl Render for CaptureForm {
                     .gap(tokens.px("space-3"))
                     .child(
                         div().w(px(110.)).child(
-                            ui::text_input(&self.gap, self.locked, cx).suffix(
-                                div()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(t("分钟", "min")),
-                            ),
+                            ui::text_input(&self.gap, self.locked, cx)
+                                .cleanable(false)
+                                .suffix(
+                                    div()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(t("分钟", "min")),
+                                ),
                         ),
                     )
                     .child(help_line(

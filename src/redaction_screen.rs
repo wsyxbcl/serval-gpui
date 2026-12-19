@@ -1058,6 +1058,7 @@ impl Render for Redaction {
             detail: bar_detail,
             progress: running.then_some(None),
             command: String::new(),
+            copied: false,
             button: if running {
                 t("取消导出", "Cancel export")
             } else {
@@ -1101,6 +1102,7 @@ impl Render for Redaction {
                 vp.page_pad_x,
                 run_action,
                 ffmpeg_action,
+                |_, _, _| {},
                 cx,
             ))
     }

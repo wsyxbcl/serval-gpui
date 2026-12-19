@@ -10,7 +10,7 @@
 //!    horizontal padding, and split-workspace rail width from the live window width.
 
 use crate::theme::TokensExt;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt, h_flex, v_flex,
@@ -117,15 +117,37 @@ pub fn field_row(cx: &App) -> Div {
         .gap(cx.tokens().px("space-2"))
 }
 
-/// Canonical single-line text/path input locked to `--field-h` (`34px`).
+/// Canonical single-line text/path input locked to `--field-h` (`34px`) with a built-in clear button.
 /// Calls `Styled::h` explicitly because `Input::h` shadows it and only applies to multi-line inputs.
 pub fn text_input(state: &Entity<InputState>, disabled: bool, cx: &App) -> Input {
     let tokens = cx.tokens();
     let input = Input::new(state)
         .disabled(disabled)
+        .cleanable(true)
         .bg(tokens.color("surface"));
     let input = <Input as Styled>::h(input, tokens.px("field-h"));
     <Input as Styled>::py(input, px(0.))
+}
+
+/// Uniform `28px × 28px` icon-only utility button for the top-right title bar cluster.
+pub fn title_icon_button(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    active: bool,
+    tooltip: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let tokens = cx.tokens();
+    Button::new(id)
+        .ghost()
+        .size(px(28.))
+        .rounded(tokens.px("radius-sm"))
+        .icon(icon.into().size(px(15.)))
+        .tooltip(tooltip)
+        .when(active, |btn| {
+            btn.bg(tokens.color("segmented-active-bg"))
+                .text_color(tokens.color("segmented-active-fg"))
+        })
 }
 
 /// Canonical inline form outline button locked to `--field-h` (`34px`).

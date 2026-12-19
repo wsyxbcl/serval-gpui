@@ -88,11 +88,16 @@ pub fn count_folder(dir: &Path) -> FolderCount {
 /// had been typed, so the form reacts through its usual `InputEvent::Change` subscription.
 pub fn accept_drop(field: Div, input: &Entity<InputState>, cx: &App) -> Div {
     let tokens = cx.tokens();
-    let tint = tokens.color("info-soft");
+    let tint = tokens.color("segmented-active-bg");
+    let accent = tokens.color("accent");
     let input = input.clone();
     field
-        .rounded(tokens.px("radius-sm"))
-        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(tint))
+        .p(px(4.))
+        .mx(px(-4.))
+        .rounded(tokens.px("radius-md"))
+        .border_1()
+        .border_color(transparent_black())
+        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(tint).border_color(accent))
         .on_drop(move |paths: &ExternalPaths, window, cx| {
             if let Some(path) = paths.paths().first() {
                 let path = path.to_string_lossy().to_string();
