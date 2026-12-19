@@ -112,6 +112,7 @@ pub struct Waxbill {
     pub(crate) help: crate::help::HelpState,
     focus: FocusHandle,
     pub(crate) icon: Arc<Image>,
+    mascot: Entity<crate::mascot::Mascot>,
 }
 
 impl Waxbill {
@@ -172,6 +173,8 @@ impl Waxbill {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self::listen_for_edits(window, cx);
+        let icon = Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON.to_vec()));
+        let mascot = cx.new(|_| crate::mascot::Mascot::new(icon.clone()));
         let mut app = Waxbill {
             handoff: None,
             screen: ScreenId::Observe,
@@ -199,7 +202,8 @@ impl Waxbill {
             next_run_id: 0,
             help: Default::default(),
             focus,
-            icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON.to_vec())),
+            icon,
+            mascot,
         };
         // Closing the window while a command runs asks first (Windows and macOS close through the system; the
         // Linux title bar button calls `should_close` itself).
@@ -904,16 +908,23 @@ impl Waxbill {
                     .pr(tokens.px("space-2"))
                     .justify_between()
                     .child(
-                        // The bird carries the design language: shown at a size where it reads.
+                        // Framed Waxbill brand mark; clicking pokes the sidebar mascot.
                         h_flex()
+                            .id("title-brand")
+                            .occlude()
+                            .items_center()
                             .gap(tokens.px("space-2"))
-                            .child(img(self.icon.clone()).size(px(28.)))
+                            .cursor_pointer()
+                            .child(crate::ui::brand_badge(self.icon.clone(), px(28.), cx))
                             .child(
                                 div()
                                     .text_size(tokens.px("text-lg"))
                                     .font_semibold()
                                     .child("Waxbill"),
-                            ),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.mascot.update(cx, |m, cx| m.poke(cx));
+                            })),
                     )
                     .child(
                         h_flex()
@@ -1107,7 +1118,6 @@ impl Waxbill {
             .w(vp.sidebar_w)
             .flex_shrink_0()
             .h_full()
-            .pb(tokens.px("space-3"))
             .justify_between()
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
@@ -1120,10 +1130,12 @@ impl Waxbill {
                     .size_full()
                     .overflow_y_scroll()
                     .px(tokens.px("space-2"))
+                    .pb(tokens.px("space-3"))
                     .child(list),
                 &self.nav_scroll,
                 "nav",
             ))
+            .child(self.mascot.clone())
     }
 
     fn render_results(&self, cx: &mut Context<Self>) -> Option<Div> {

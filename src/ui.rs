@@ -129,6 +129,33 @@ pub fn text_input(state: &Entity<InputState>, disabled: bool, cx: &App) -> Input
     <Input as Styled>::py(input, px(0.))
 }
 
+/// Crisp framed Waxbill brand mark for the title bar, keeping plumage edges sharp in both
+/// light and dark appearances.
+pub fn brand_badge(icon: std::sync::Arc<Image>, size: Pixels, cx: &App) -> Div {
+    let tokens = cx.tokens();
+    let is_dark = cx.theme().mode.is_dark();
+    div()
+        .size(size)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(2.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(if is_dark {
+            tokens.color("input-border")
+        } else {
+            cx.theme().border
+        })
+        .bg(if is_dark {
+            tokens.color("sidebar-active")
+        } else {
+            tokens.color("surface")
+        })
+        .child(img(icon).size_full().object_fit(ObjectFit::Contain))
+}
+
 /// Uniform `28px × 28px` icon-only utility button for the top-right title bar cluster.
 pub fn title_icon_button(
     id: impl Into<ElementId>,
