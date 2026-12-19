@@ -4,13 +4,16 @@ Tokens: [`boards/tokens.css`](../boards/tokens.css). Proposal [W09](decisions.md
 
 ## 1. Palette
 
-- From the app icon: warm paper background (`--background`), white surfaces (`--surface`), teal ink for text
-  and the primary action (`--foreground`, `--primary`), the waxbill's coral-red bill as the accent
-  (`--accent`), used only for the selected sidebar marker and inline links.
+- **P3 Warm Paper + Deep Charcoal + Coral Bill** (unified with the app icon): warm paper canvas
+  (`--background: #f8f7f4`), soft warm sidebar (`--sidebar: #f1efe9`), clean white surfaces (`--surface`),
+  neutral deep charcoal for text and primary actions (`--foreground`, `--primary: #1e2022`), and the
+  waxbill's coral-red bill (`--accent: #e05250`) as the sole brand accent (selected sidebar indicator, active
+  chips, scrollbars, and subtle highlights). Unrelated teal hues are retired.
 - Status colours are separate from the accent: `--success`, `--warning`, `--danger`, each with a soft fill for
   banners. Red means a problem, never decoration.
-- Dark appearance: the same roles in `[data-appearance="dark"]`; the primary turns light teal on dark ink.
-  Appearance follows the system unless set in Settings.
+- Dark appearance: warm graphite (`--background: #171716`, `--surface: #222220`) with light ink primary
+  (`--primary: #efeee9`) and softened coral accent (`--accent: #f0716f`). Appearance follows the system
+  unless set in Settings.
 
 ## 2. Type
 
@@ -27,10 +30,14 @@ Tokens: [`boards/tokens.css`](../boards/tokens.css). Proposal [W09](decisions.md
   errors as the only text.
 - Buttons are verbs (运行, 停止, 继续运行, 打开文件夹); a button and its shortcut do the same thing.
 
-## 4. Implementation
+## 4. Implementation (Layered Design System)
 
-- `gpui-kit` 0.7, pinned with `=`; bumped deliberately (weekly upstream snapshots).
-- A Waxbill theme for gpui-component is generated from `tokens.css` (same names), and a test compares the two
-  so they cannot drift.
-- gpui-component's widgets are used as they are (input with IME, select, switch/checkbox/radio, dialog,
-  notification, progress, table, sidebar); custom drawing only for the path picker and the run bar.
+- Three-layer architecture to keep future global changes localized:
+  1. **Design Tokens** (`Design/boards/tokens.css`, parsed via `src/theme.rs` with unit tests enforcing light/dark parity).
+  2. **UI Primitives** (`src/ui.rs`): `PageLayout`, `centered_stage`, `section` (F2 hairline section), `segmented`
+     (recessed equal-width selector), `chip` (multi-select filter toggle), `shortcut_kbd`, `path_display`,
+     `progress_bar`, `external_link_button`.
+  3. **Screens** (`src/screens/`, `src/progress.rs`, `src/redaction_screen.rs`): compose primitives rather than
+     hand-styling colors, spacing, or button variants.
+- `gpui-kit` 0.7 is currently pinned with `=`; migration to `gpui 0.3.0` / `gpui-kit 1.0.0` is tracked separately
+  from visual system iterations.
