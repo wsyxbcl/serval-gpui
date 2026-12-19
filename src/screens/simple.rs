@@ -11,9 +11,8 @@ use crate::i18n::{Language, count, language, t};
 use crate::output;
 use crate::theme::TokensExt;
 use crate::ui;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -374,22 +373,20 @@ impl Render for SimpleForm {
             inputs = inputs.child(accept_drop(
                 field_owned(label, cx)
                     .child(
-                        h_flex()
-                            .gap(tokens.px("space-2"))
+                        ui::field_row(cx)
+                            .child(div().flex_1().min_w_0().child(ui::text_input(
+                                &self.inputs[key],
+                                self.locked,
+                                cx,
+                            )))
                             .child(
-                                div().flex_1().child(
-                                    Input::new(&self.inputs[key])
-                                        .disabled(self.locked)
-                                        .large()
-                                        .bg(tokens.color("surface")),
-                                ),
-                            )
-                            .child(
-                                Button::new(("choose", i))
-                                    .label(t("选择…", "Choose…"))
-                                    .outline()
-                                    .large()
-                                    .on_click(cx.listener(move |_, _, window, cx| match kind {
+                                ui::outline_button(
+                                    ("choose", i),
+                                    t("选择…", "Choose…"),
+                                    self.locked,
+                                    cx,
+                                )
+                                .on_click(cx.listener(move |_, _, window, cx| match kind {
                                         PathKind::Folder => pick_folder(
                                             window,
                                             cx,

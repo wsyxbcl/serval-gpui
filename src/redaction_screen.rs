@@ -7,10 +7,9 @@ use crate::settings::Settings;
 use crate::theme::TokensExt;
 use crate::ui;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt,
-    button::Button,
+    ActiveTheme as _, StyledExt,
     h_flex,
-    input::{Input, InputState},
+    input::InputState,
     v_flex,
 };
 use gpui_kit::*;
@@ -315,8 +314,9 @@ impl Redaction {
     }
 }
 impl Render for Redaction {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
+        let vp = ui::Viewport::from_window(window, cx);
         let busy = self.stop.is_some() || self.preview_stop.is_some();
         let entity = cx.entity();
 
@@ -330,11 +330,7 @@ impl Render for Redaction {
                 t("项媒体输入", "media items selected")
             )),
         };
-        let files_btn = Button::new("redact-files")
-            .outline()
-            .small()
-            .disabled(busy)
-            .label(t("选择文件…", "Files…"))
+        let files_btn = ui::outline_button("redact-files", t("选择文件…", "Files…"), busy, cx)
             .on_click(cx.listener(|_, _, window, cx| {
                 let picked = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
@@ -354,11 +350,7 @@ impl Render for Redaction {
                 })
                 .detach();
             }));
-        let folder_btn = Button::new("redact-folder")
-            .outline()
-            .small()
-            .disabled(busy)
-            .label(t("选择文件夹…", "Folder…"))
+        let folder_btn = ui::outline_button("redact-folder", t("选择文件夹…", "Folder…"), busy, cx)
             .on_click(cx.listener(|_, _, window, cx| {
                 pick_folder(window, cx, |view: &mut Self, path, _, cx| {
                     view.sample = None;
@@ -367,11 +359,7 @@ impl Render for Redaction {
                     view.reset_result(cx);
                 });
             }));
-        let dest_btn = Button::new("redact-dest")
-            .outline()
-            .small()
-            .disabled(busy)
-            .label(t("选择…", "Choose…"))
+        let dest_btn = ui::outline_button("redact-dest", t("选择…", "Choose…"), busy, cx)
             .on_click(cx.listener(|_, _, window, cx| {
                 pick_folder(window, cx, |view: &mut Self, path, _, cx| {
                     view.destination = Some(path);
@@ -391,19 +379,11 @@ impl Render for Redaction {
                         None,
                         cx,
                     ))
-                    .child(
-                        h_flex()
-                            .gap(tokens.px("space-2"))
-                            .child(files_btn)
-                            .child(folder_btn),
-                    ),
+                    .child(ui::field_row(cx).child(files_btn).child(folder_btn)),
             )
             .child(
                 field(t("输出文件夹", "Output folder"), cx).child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .gap(tokens.px("space-2"))
+                    ui::field_row(cx)
                         .child(ui::path_display(
                             self.destination.as_ref().map(|p| p.display().to_string()),
                             t("选择导出目录", "Choose destination folder"),
@@ -592,17 +572,12 @@ impl Render for Redaction {
         if let Some(custom) = &self.custom {
             picture_section = picture_section
                 .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .gap(tokens.px("space-2"))
-                        .child(div().flex_1().min_w_0().child(Input::new(custom)))
+                    ui::field_row(cx)
+                        .child(div().flex_1().min_w_0().child(ui::text_input(
+                            custom, busy, cx,
+                        )))
                         .child(
-                            Button::new("apply-region")
-                                .outline()
-                                .small()
-                                .disabled(busy)
-                                .label(t("应用", "Apply"))
+                            ui::outline_button("apply-region", t("应用", "Apply"), busy, cx)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     let text = view.custom.as_ref().unwrap().read(cx).value();
                                     match parse_region(&text) {
@@ -704,7 +679,7 @@ impl Render for Redaction {
 
         let left_rail = with_scrollbar(
             div()
-                .w(tokens.px("split-panel-w"))
+                .w(vp.split_panel_w)
                 .flex_shrink_0()
                 .h_full()
                 .bg(tokens.color("surface"))
@@ -722,27 +697,29 @@ impl Render for Redaction {
         // ── Right live preview canvas ───────────────────────────────────────────
         let active_draw = self.preview.as_ref().and_then(|p| p.draw);
         let mut toolbar_left = h_flex().gap(tokens.px("space-2")).items_center().child(
-            Button::new("redact-preview")
-                .outline()
-                .small()
-                .disabled(self.stop.is_some())
-                .label(if self.preview_stop.is_some() {
+            ui::outline_button(
+                "redact-preview",
+                if self.preview_stop.is_some() {
                     t("正在生成预览…", "Preparing preview…")
                 } else if self.sample.is_some() {
                     t("更换样片…", "Change sample…")
                 } else {
                     t("选择样片预览…", "Preview a sample…")
-                })
-                .on_click(cx.listener(|view, _, window, cx| view.preview(true, None, window, cx))),
+                },
+                self.stop.is_some(),
+                cx,
+            )
+            .on_click(cx.listener(|view, _, window, cx| view.preview(true, None, window, cx))),
         );
         if self.sample.is_some() {
             toolbar_left = toolbar_left.child(
-                Button::new("repeat-preview")
-                    .outline()
-                    .small()
-                    .disabled(busy)
-                    .label(t("预览当前规则", "Preview rule"))
-                    .on_click(cx.listener(|v, _, win, cx| v.preview(false, None, win, cx))),
+                ui::outline_button(
+                    "repeat-preview",
+                    t("预览当前规则", "Preview rule"),
+                    busy,
+                    cx,
+                )
+                .on_click(cx.listener(|v, _, win, cx| v.preview(false, None, win, cx))),
             );
         }
 
@@ -1118,7 +1095,14 @@ impl Render for Redaction {
                     .child(left_rail)
                     .child(right_canvas),
             )
-            .child(run_bar(bar, None, run_action, ffmpeg_action, cx))
+            .child(run_bar(
+                bar,
+                None,
+                vp.page_pad_x,
+                run_action,
+                ffmpeg_action,
+                cx,
+            ))
     }
 }
 

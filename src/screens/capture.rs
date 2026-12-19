@@ -11,9 +11,8 @@ use crate::repair::TableCheck;
 use crate::table::{DEFAULT_EXCLUDED, Record, TagTable, detect_level};
 use crate::theme::TokensExt;
 use crate::ui;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
@@ -496,24 +495,22 @@ impl Render for CaptureForm {
             .child(accept_drop(
                 field(t("标签表", "Tags table"), cx)
                     .child(
-                        h_flex()
-                            .gap(tokens.px("space-2"))
+                        ui::field_row(cx)
+                            .child(div().flex_1().min_w_0().child(ui::text_input(
+                                &self.csv,
+                                self.locked,
+                                cx,
+                            )))
                             .child(
-                                div().flex_1().child(
-                                    Input::new(&self.csv)
-                                        .large()
-                                        .disabled(self.locked)
-                                        .bg(tokens.color("surface")),
-                                ),
-                            )
-                            .child(
-                                Button::new("choose-csv")
-                                    .label(t("选择…", "Choose…"))
-                                    .outline()
-                                    .large()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.choose_csv(window, cx)
-                                    })),
+                                ui::outline_button(
+                                    "choose-csv",
+                                    t("选择…", "Choose…"),
+                                    self.locked,
+                                    cx,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.choose_csv(window, cx)
+                                })),
                             ),
                     )
                     .children(self.table_line(cx))
@@ -528,14 +525,15 @@ impl Render for CaptureForm {
         let gap_field = field(t("时间间隔", "Time interval"), cx)
             .child(
                 h_flex()
+                    .items_center()
                     .gap(tokens.px("space-3"))
                     .child(
                         div().w(px(110.)).child(
-                            Input::new(&self.gap)
-                                .disabled(self.locked)
-                                .large()
-                                .bg(tokens.color("surface"))
-                                .suffix(div().text_color(cx.theme().muted_foreground).child(t("分钟", "min"))),
+                            ui::text_input(&self.gap, self.locked, cx).suffix(
+                                div()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t("分钟", "min")),
+                            ),
                         ),
                     )
                     .child(help_line(

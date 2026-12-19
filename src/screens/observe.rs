@@ -9,9 +9,8 @@ use crate::i18n::{count, t};
 use crate::output;
 use crate::theme::TokensExt;
 use crate::ui;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -365,30 +364,25 @@ impl Render for ObserveForm {
             .child(accept_drop(
                 field(t("媒体文件夹或 CSV 清单", "Media folder or CSV list"), cx)
                     .child(
-                        h_flex()
-                            .gap(tokens.px("space-2"))
+                        ui::field_row(cx)
+                            .child(div().flex_1().min_w_0().child(ui::text_input(
+                                &self.input,
+                                self.locked,
+                                cx,
+                            )))
                             .child(
-                                div().flex_1().child(
-                                    Input::new(&self.input)
-                                        .large()
-                                        .disabled(self.locked)
-                                        .bg(tokens.color("surface")),
-                                ),
+                                ui::outline_button(
+                                    "choose-input",
+                                    t("文件夹…", "Folder…"),
+                                    self.locked,
+                                    cx,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.choose_folder(window, cx)
+                                })),
                             )
                             .child(
-                                Button::new("choose-input")
-                                    .label(t("文件夹…", "Folder…"))
-                                    .outline()
-                                    .large()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.choose_folder(window, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new("choose-list")
-                                    .label("CSV…")
-                                    .outline()
-                                    .large()
+                                ui::outline_button("choose-list", "CSV…", self.locked, cx)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.choose_list(window, cx)
                                     })),

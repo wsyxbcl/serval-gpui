@@ -10,8 +10,8 @@ use crate::table::Csv;
 use crate::theme::TokensExt;
 use crate::ui;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -624,10 +624,15 @@ impl Render for UpdateForm {
         let input = card(cx).child(accept_drop(
             field(t("修改表", "Changes table"), cx)
                 .child(
-                    h_flex()
-                        .gap(tokens.px("space-2"))
-                        .child(div().flex_1().child(Input::new(&self.csv).large().disabled(self.locked).bg(tokens.color("surface"))))
-                        .child(Button::new("choose-csv").label(t("选择…", "Choose…")).outline().large().on_click(cx.listener(
+                    ui::field_row(cx)
+                        .child(div().flex_1().min_w_0().child(ui::text_input(
+                            &self.csv,
+                            self.locked,
+                            cx,
+                        )))
+                        .child(
+                            ui::outline_button("choose-csv", t("选择…", "Choose…"), self.locked, cx)
+                                .on_click(cx.listener(
                             |this, _, window, cx| {
                                 let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
                                 let input = this.csv.clone();

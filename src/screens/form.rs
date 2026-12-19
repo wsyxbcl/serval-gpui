@@ -5,7 +5,7 @@ use crate::i18n::t;
 use crate::theme::TokensExt;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
@@ -138,8 +138,7 @@ pub fn output_field<V: 'static>(
     let change = on_change.clone();
     field(t("输出位置", "Output location"), cx)
         .child(
-            h_flex()
-                .gap(tokens.px("space-2"))
+            crate::ui::field_row(cx)
                 .child(crate::ui::path_display(
                     root.map(|p| p.to_string_lossy().to_string()),
                     t("选择输入后确定", "Set after choosing the input"),
@@ -147,10 +146,7 @@ pub fn output_field<V: 'static>(
                     cx,
                 ))
                 .child(
-                    Button::new("choose-output")
-                        .label(t("更改…", "Change…"))
-                        .outline()
-                        .large()
+                    crate::ui::outline_button("choose-output", t("更改…", "Change…"), false, cx)
                         .on_click(cx.listener(move |_, _, window, cx| {
                             let change = change.clone();
                             pick_folder(window, cx, move |this, path, _, cx| {
@@ -233,6 +229,7 @@ pub fn level_picker<V: 'static>(
             .px(tokens.px("space-2"))
             .py(px(3.))
             .rounded(tokens.px("radius-sm"))
+            .font_medium()
             .child(name.clone());
         row = row.child(if level == 0 || level == last {
             chip.text_color(cx.theme().muted_foreground)
@@ -241,7 +238,6 @@ pub fn level_picker<V: 'static>(
                 .border_1()
                 .border_color(tokens.color("accent"))
                 .text_color(tokens.color("segmented-active-fg"))
-                .font_semibold()
         } else {
             let on_select = on_select.clone();
             chip.bg(tokens.color("surface"))

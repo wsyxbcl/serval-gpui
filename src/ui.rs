@@ -1,24 +1,27 @@
 //! Unified Waxbill UI primitive layer.
 //!
-//! All screens compose these semantic primitives instead of hand-styling surfaces,
-//! segmented switches, checkboxes, or inline selectors:
-//! - [`PageLayout`] classifies each screen as either a centered single-column form or a split workspace.
-//! - [`centered_stage`] constrains standard forms to `--content-max-w` (`920px`) centered in the window.
-//! - [`section`] renders lightweight F2 top-hairline sections instead of nested white cards.
-//! - [`segmented`] renders crisp flat 34px bordered exclusive-choice bars (no recessed trough or underline).
-//! - [`checkbox`] renders 34px vertically aligned native checkboxes using the Waxbill brand red accent.
-//! - [`path_display`], [`progress_bar`], and [`external_link_button`] unify read-only path fields and rows.
+//! Enforces three structural invariants across every screen:
+//! 1. **Single Control-Height Contract (`--field-h` = 34px)**: [`field_row`], [`text_input`],
+//!    [`outline_button`], [`path_display`], [`segmented`], and [`checkbox`] all share the exact
+//!    same 34px height and vertical centering so adjacent controls never misalign.
+//! 2. **Zero-Jitter Selection**: Interactive tabs, segments, and nav items never change font weight
+//!    between active and inactive states, eliminating horizontal text reflow on click.
+//! 3. **Responsive Viewport Adaptation**: [`Viewport`] derives sidebar width, form max-width,
+//!    horizontal padding, and split-workspace rail width from the live window width.
 
 use crate::theme::TokensExt;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Page layout archetype dispatched by the shell (`app.rs`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PageLayout {
-    /// Standard single-column form / list centered to `--content-max-w` (`920px`),
+    /// Standard single-column form / list centered to the viewport's responsive max-width,
     /// aligned with the bottom run bar.
     CenteredForm,
     /// Full-bleed split workspace reserved for screens with a live visual canvas
@@ -26,14 +29,69 @@ pub enum PageLayout {
     SplitWorkspace,
 }
 
-/// Center a standard screen to `--content-max-w` (`920px`) with balanced horizontal padding.
-pub fn centered_stage(content: impl IntoElement, cx: &App) -> Div {
+/// Responsive desktop layout metrics derived from the current window width.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Viewport {
+    pub sidebar_w: Pixels,
+    pub content_max_w: Pixels,
+    pub page_pad_x: Pixels,
+    pub split_panel_w: Pixels,
+    pub stacked_split: bool,
+}
+
+impl Viewport {
+    /// Compute responsive dimensions for a logical window width.
+    pub fn for_width(width: Pixels, cx: &App) -> Self {
+        let tokens = cx.tokens();
+        Self::from_px(
+            f32::from(width),
+            f32::from(tokens.px("sidebar-w")),
+            f32::from(tokens.px("content-max-w")),
+            f32::from(tokens.px("split-panel-w")),
+        )
+    }
+
+    pub fn from_window(window: &Window, cx: &App) -> Self {
+        Self::for_width(window.viewport_size().width, cx)
+    }
+
+    fn from_px(width: f32, default_sidebar: f32, default_max_w: f32, default_split: f32) -> Self {
+        if width < 1040.0 {
+            Self {
+                sidebar_w: px(184.0),
+                content_max_w: px(default_max_w),
+                page_pad_x: px(20.0),
+                split_panel_w: px(320.0),
+                stacked_split: width < 820.0,
+            }
+        } else if width < 1480.0 {
+            Self {
+                sidebar_w: px(default_sidebar),
+                content_max_w: px(default_max_w),
+                page_pad_x: px(28.0),
+                split_panel_w: px((default_split - 20.0).max(340.0)),
+                stacked_split: false,
+            }
+        } else {
+            Self {
+                sidebar_w: px((default_sidebar + 12.0).min(232.0)),
+                content_max_w: px((default_max_w + 40.0).min(980.0)),
+                page_pad_x: px(32.0),
+                split_panel_w: px((default_split + 20.0).min(420.0)),
+                stacked_split: false,
+            }
+        }
+    }
+}
+
+/// Center a standard screen to the responsive content width with balanced horizontal padding.
+pub fn centered_stage(content: impl IntoElement, vp: Viewport, cx: &App) -> Div {
     let tokens = cx.tokens();
     v_flex()
         .w_full()
-        .max_w(tokens.px("content-max-w"))
+        .max_w(vp.content_max_w)
         .mx_auto()
-        .px(tokens.px("space-6"))
+        .px(vp.page_pad_x)
         .py(tokens.px("space-5"))
         .gap(tokens.px("space-5"))
         .child(content)
@@ -50,8 +108,44 @@ pub fn section(cx: &App) -> Div {
         .gap(tokens.px("space-3"))
 }
 
+/// Canonical horizontal row for inputs/paths and their inline action buttons.
+/// Guarantees vertical centering and consistent gap across every screen.
+pub fn field_row(cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(cx.tokens().px("space-2"))
+}
+
+/// Canonical single-line text/path input locked to `--field-h` (`34px`).
+/// Always matches adjacent [`outline_button`] and [`path_display`] heights to `0.0px`.
+pub fn text_input(state: &Entity<InputState>, disabled: bool, cx: &App) -> Input {
+    let tokens = cx.tokens();
+    Input::new(state)
+        .disabled(disabled)
+        .h(tokens.px("field-h"))
+        .bg(tokens.color("surface"))
+}
+
+/// Canonical inline form outline button locked to `--field-h` (`34px`).
+pub fn outline_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    cx: &App,
+) -> Button {
+    let tokens = cx.tokens();
+    Button::new(id)
+        .outline()
+        .disabled(disabled)
+        .h(tokens.px("field-h"))
+        .px(tokens.px("space-3"))
+        .label(label)
+}
+
 /// A crisp 34px flat bordered segmented control for short exclusive choices (2–4 options).
-/// Uses a quiet tinted fill for the active segment without heavy troughs or bottom underlines.
+/// Keeps uniform `font_medium` across both active and inactive states so clicking never causes
+/// horizontal text-width jitter.
 pub fn segmented(
     id: &'static str,
     options: &[&'static str],
@@ -71,6 +165,7 @@ pub fn segmented(
     let last = options.len().saturating_sub(1);
 
     let mut row = h_flex()
+        .flex_shrink_0()
         .h(tokens.px("field-h"))
         .rounded(tokens.px("radius-sm"))
         .border_1()
@@ -92,11 +187,10 @@ pub fn segmented(
                 .justify_center()
                 .px(tokens.px("space-3"))
                 .text_size(tokens.px("text-sm"))
+                .font_medium()
                 .whitespace_nowrap()
                 .when(index < last, |item| item.border_r_1().border_color(divider))
-                .when(is_selected, |item| {
-                    item.bg(active_bg).text_color(active_fg).font_semibold()
-                })
+                .when(is_selected, |item| item.bg(active_bg).text_color(active_fg))
                 .when(!is_selected, |item| {
                     item.text_color(muted_fg).when(!disabled, |item| {
                         item.cursor_pointer()
@@ -162,7 +256,7 @@ pub fn checkbox(
         .child(label.into())
 }
 
-/// A read-only path field box matching `output_field` height, border and mono typography.
+/// A read-only path field box locked to `--field-h` (`34px`) with mono typography.
 pub fn path_display(
     value: Option<String>,
     placeholder: &'static str,
@@ -244,4 +338,29 @@ pub fn external_link_button(
         .icon(IconName::ExternalLink)
         .label(label)
         .on_click(on_click)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Viewport;
+
+    #[test]
+    fn responsive_breakpoints_preserve_preview_canvas_at_min_width() {
+        let min_w = 920.0;
+        let compact = Viewport::from_px(min_w, 212.0, 920.0, 380.0);
+        let preview_w = min_w - f32::from(compact.sidebar_w) - f32::from(compact.split_panel_w);
+        assert!(
+            preview_w >= 400.0,
+            "compact layout must leave >= 400px for live preview canvas, got {preview_w}"
+        );
+        assert!(!compact.stacked_split);
+
+        let regular = Viewport::from_px(1240.0, 212.0, 920.0, 380.0);
+        assert!(regular.sidebar_w > compact.sidebar_w);
+        assert!(regular.page_pad_x > compact.page_pad_x);
+
+        let wide = Viewport::from_px(1680.0, 212.0, 920.0, 380.0);
+        assert!(wide.content_max_w > regular.content_max_w);
+        assert!(wide.split_panel_w > regular.split_panel_w);
+    }
 }

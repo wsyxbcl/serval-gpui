@@ -9,10 +9,9 @@ use crate::output;
 use crate::repair::TableCheck;
 use crate::table::{Record, TagTable, date_of, detect_level};
 use crate::theme::TokensExt;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -829,6 +828,7 @@ impl ExtractForm {
                 .px(tokens.px("space-2"))
                 .py(px(3.))
                 .rounded(tokens.px("radius-sm"))
+                .font_medium()
                 .child(label)
         };
         let mut row = h_flex()
@@ -848,7 +848,6 @@ impl ExtractForm {
                             .border_1()
                             .border_color(tokens.color("accent"))
                             .text_color(tokens.color("segmented-active-fg"))
-                            .font_semibold()
                     } else {
                         c.bg(tokens.color("surface"))
                             .border_1()
@@ -879,7 +878,6 @@ impl ExtractForm {
                         .border_1()
                         .border_color(tokens.color("accent"))
                         .text_color(tokens.color("segmented-active-fg"))
-                        .font_semibold()
                 } else if top.is_some_and(|top| level > top) {
                     c.bg(tokens.color("segmented-active-bg"))
                         .border_1()
@@ -977,24 +975,22 @@ impl Render for ExtractForm {
         let table_card = card(cx).child(accept_drop(
             field(t("标签表", "Tags table"), cx)
                 .child(
-                    h_flex()
-                        .gap(tokens.px("space-2"))
+                    crate::ui::field_row(cx)
+                        .child(div().flex_1().min_w_0().child(crate::ui::text_input(
+                            &self.csv,
+                            self.locked,
+                            cx,
+                        )))
                         .child(
-                            div().flex_1().child(
-                                Input::new(&self.csv)
-                                    .large()
-                                    .disabled(self.locked)
-                                    .bg(tokens.color("surface")),
+                            crate::ui::outline_button(
+                                "choose-csv",
+                                t("选择…", "Choose…"),
+                                self.locked,
+                                cx,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.choose_csv(window, cx)),
                             ),
-                        )
-                        .child(
-                            Button::new("choose-csv")
-                                .label(t("选择…", "Choose…"))
-                                .outline()
-                                .large()
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.choose_csv(window, cx)),
-                                ),
                         ),
                 )
                 .child(self.table_line(cx))

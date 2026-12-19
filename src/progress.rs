@@ -8,7 +8,7 @@ use crate::table::Csv;
 use crate::theme::TokensExt;
 use crate::ui;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt,
+    ActiveTheme as _, Sizable as _, StyledExt,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -238,9 +238,7 @@ impl Progress {
         let mut row = card(cx).child(field(t("标注进度缓存", "Labeling progress cache"), cx));
         if let Some(root) = self.root.clone() {
             row = row.child(
-                h_flex()
-                    .gap(cx.tokens().px("space-2"))
-                    .items_center()
+                ui::field_row(cx)
                     .child(ui::path_display(
                         Some(root.display().to_string()),
                         "",
@@ -248,10 +246,7 @@ impl Progress {
                         cx,
                     ))
                     .child(
-                        Button::new("clear-progress")
-                            .outline()
-                            .disabled(self.busy)
-                            .label(t("清除缓存", "Clear cache"))
+                        ui::outline_button("clear-progress", t("清除缓存", "Clear cache"), self.busy, cx)
                             .on_click(move |_, _, cx| {
                                 entity.update(cx, |view, cx| {
                                     if view.busy {
@@ -392,10 +387,7 @@ impl Render for Progress {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let target = cx.entity();
-        let mut path_row = h_flex()
-            .w_full()
-            .items_center()
-            .gap(tokens.px("space-2"))
+        let mut path_row = ui::field_row(cx)
             .child(ui::path_display(
                 self.root.as_ref().map(|p| p.display().to_string()),
                 t(
@@ -406,22 +398,17 @@ impl Render for Progress {
                 cx,
             ))
             .child(
-                Button::new("pick-task")
-                    .outline()
-                    .disabled(self.busy)
-                    .label(t("选择…", "Choose…"))
-                    .on_click(cx.listener(|_, _, window, cx| {
+                ui::outline_button("pick-task", t("选择…", "Choose…"), self.busy, cx).on_click(
+                    cx.listener(|_, _, window, cx| {
                         pick_folder(window, cx, |view: &mut Self, path, _, cx| {
                             view.refresh(path, cx)
                         });
-                    })),
+                    }),
+                ),
             );
         if let Some(root) = self.root.clone() {
             path_row = path_row.child(
-                Button::new("refresh-task")
-                    .outline()
-                    .disabled(self.busy)
-                    .label(t("刷新进度", "Refresh"))
+                ui::outline_button("refresh-task", t("刷新进度", "Refresh"), self.busy, cx)
                     .on_click(cx.listener(move |view, _, _, cx| view.refresh(root.clone(), cx))),
             );
         }

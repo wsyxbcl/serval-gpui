@@ -14,8 +14,8 @@ use crate::table::{Csv, date_of, detect_level};
 use crate::theme::TokensExt;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, Disableable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use records::{Filters, Records};
@@ -559,18 +559,12 @@ impl Render for Browse {
         let table_card = card(cx).child(accept_drop(
             field(t("标签表", "Tags table"), cx)
                 .child(
-                    h_flex()
-                        .gap(tokens.px("space-2"))
+                    crate::ui::field_row(cx)
+                        .child(div().flex_1().min_w_0().child(crate::ui::text_input(
+                            &self.csv, false, cx,
+                        )))
                         .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&self.csv).large().bg(tokens.color("surface"))),
-                        )
-                        .child(
-                            Button::new("choose-csv")
-                                .label(t("选择…", "Choose…"))
-                                .outline()
-                                .large()
+                            crate::ui::outline_button("choose-csv", t("选择…", "Choose…"), false, cx)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     let paths = cx.prompt_for_paths(PathPromptOptions {
                                         files: true,

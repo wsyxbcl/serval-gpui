@@ -10,8 +10,8 @@ use crate::repair::TableCheck;
 use crate::table::Csv;
 use crate::theme::TokensExt;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{BTreeMap, HashMap};
@@ -301,6 +301,7 @@ impl TranslateForm {
                     .rounded(tokens.px("radius-sm"))
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_size(tokens.px("text-sm"))
+                    .font_medium()
                     .cursor_pointer()
                     .map(|chip| {
                         if selected {
@@ -308,7 +309,6 @@ impl TranslateForm {
                                 .border_1()
                                 .border_color(tokens.color("accent"))
                                 .text_color(tokens.color("segmented-active-fg"))
-                                .font_semibold()
                         } else {
                             chip.bg(tokens.color("surface"))
                                 .border_1()
@@ -442,21 +442,12 @@ impl Render for TranslateForm {
         let locked = self.locked;
         let path_row =
             |input: &Entity<InputState>, id: &'static str, which: usize, cx: &mut Context<Self>| {
-                h_flex()
-                    .gap(tokens.px("space-2"))
+                crate::ui::field_row(cx)
+                    .child(div().flex_1().min_w_0().child(crate::ui::text_input(
+                        input, locked, cx,
+                    )))
                     .child(
-                        div().flex_1().child(
-                            Input::new(input)
-                                .large()
-                                .disabled(locked)
-                                .bg(tokens.color("surface")),
-                        ),
-                    )
-                    .child(
-                        Button::new(id)
-                            .label(t("选择…", "Choose…"))
-                            .outline()
-                            .large()
+                        crate::ui::outline_button(id, t("选择…", "Choose…"), locked, cx)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let input = if which == 0 {
                                     this.table.clone()

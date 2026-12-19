@@ -61,6 +61,7 @@ fn shortcut_hint(button: &str, shortcut: &str) -> String {
 pub fn run_bar<F, G>(
     bar: Bar,
     max_width: Option<Pixels>,
+    pad_x: Pixels,
     on_click: F,
     on_secondary: G,
     cx: &App,
@@ -81,6 +82,7 @@ where
     let has_command = !command.is_empty();
     let running = bar.tone == Tone::Running;
     let primary_tip = shortcut_hint(bar.button, bar.shortcut);
+    let field_h = tokens.px("field-h");
 
     v_flex()
         .flex_shrink_0()
@@ -100,7 +102,7 @@ where
                 .w_full()
                 .h(tokens.px("runbar-h"))
                 .when_some(max_width, |row, w| row.max_w(w).mx_auto())
-                .px(tokens.px("space-6"))
+                .px(pad_x)
                 .gap(tokens.px("space-4"))
                 .justify_between()
                 .child(
@@ -126,6 +128,7 @@ where
                 .child(
                     h_flex()
                         .flex_shrink_0()
+                        .items_center()
                         .gap(tokens.px("space-2"))
                         .when(has_command, |row| {
                             let cmd = command.clone();
@@ -133,6 +136,8 @@ where
                             row.child(
                                 Button::new("copy-command")
                                     .outline()
+                                    .h(field_h)
+                                    .px(tokens.px("space-3"))
                                     .label(t("复制命令", "Copy command"))
                                     .tooltip(tip)
                                     .on_click(move |_, _, cx| {
@@ -146,6 +151,8 @@ where
                             row.child(
                                 Button::new("run-secondary")
                                     .outline()
+                                    .h(field_h)
+                                    .px(tokens.px("space-3"))
                                     .label(label)
                                     .on_click(on_secondary),
                             )
@@ -160,6 +167,8 @@ where
                                     }
                                 })
                                 .disabled(!bar.enabled)
+                                .h(field_h)
+                                .px(px(18.))
                                 .label(bar.button)
                                 .tooltip(primary_tip)
                                 .on_click(on_click),

@@ -938,11 +938,11 @@ impl Waxbill {
             .gap(tokens.px("space-3"))
             .rounded(tokens.px("radius-sm"))
             .text_size(tokens.px("text-md"))
+            .font_medium()
             .cursor_pointer()
             .when(active, |item| {
                 item.bg(cx.theme().sidebar_accent)
                     .text_color(cx.theme().foreground)
-                    .font_medium()
                     .child(
                         div()
                             .absolute()
@@ -977,7 +977,7 @@ impl Waxbill {
             }))
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, vp: crate::ui::Viewport, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let mut list = v_flex().gap(px(2.));
         for (idx, (title, items)) in groups().into_iter().enumerate() {
@@ -1026,7 +1026,7 @@ impl Waxbill {
             }
         }
         v_flex()
-            .w(tokens.px("sidebar-w"))
+            .w(vp.sidebar_w)
             .flex_shrink_0()
             .h_full()
             .pb(tokens.px("space-3"))
@@ -1168,7 +1168,7 @@ impl Waxbill {
             )
     }
 
-    fn render_screen(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_screen(&self, vp: crate::ui::Viewport, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens().clone();
         let form = self.form();
 
@@ -1246,12 +1246,12 @@ impl Waxbill {
                 .id("screen")
                 .size_full()
                 .overflow_y_scroll()
-                .child(crate::ui::centered_stage(content, cx)),
+                .child(crate::ui::centered_stage(content, vp, cx)),
             &self.page_scroll,
             "page",
         );
         let bar = form.as_ref().map(|form| self.bar(form, cx));
-        let max_w = Some(tokens.px("content-max-w"));
+        let max_w = Some(vp.content_max_w);
         v_flex()
             .flex_1()
             .min_w_0()
@@ -1261,6 +1261,7 @@ impl Waxbill {
                 run_bar(
                     bar,
                     max_w,
+                    vp.page_pad_x,
                     cx.listener(|this, _, _, cx| this.run_or_stop(cx)),
                     cx.listener(|this, _, _, cx| this.cancel(cx)),
                     cx,
@@ -1271,7 +1272,8 @@ impl Waxbill {
 }
 
 impl Render for Waxbill {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let vp = crate::ui::Viewport::from_window(window, cx);
         let dialog = self
             .render_close(cx)
             .or_else(|| self.render_cancel(cx))
@@ -1296,8 +1298,8 @@ impl Render for Waxbill {
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .child(self.render_sidebar(cx))
-                    .child(self.render_screen(cx))
+                    .child(self.render_sidebar(vp, cx))
+                    .child(self.render_screen(vp, cx))
                     .children(self.render_help(cx)),
             )
             .children(dialog)
