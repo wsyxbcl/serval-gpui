@@ -599,6 +599,7 @@ impl Render for CaptureForm {
             "capture-by",
             &[t("物种", "Species"), t("个体", "Individual")],
             self.by_individual as usize,
+            cx,
             {
                 let this = cx.entity().downgrade();
                 move |index, _, cx| {

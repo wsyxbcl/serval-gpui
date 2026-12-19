@@ -27,6 +27,7 @@ mod settings;
 mod settings_screen;
 mod table;
 mod theme;
+mod ui;
 mod writeback;
 mod writeback_screen;
 

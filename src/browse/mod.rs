@@ -342,6 +342,7 @@ impl Browse {
             "browse-rating",
             &[t("全部", "All"), "≥ 3", "≥ 4", "5"],
             self.rating,
+            cx,
             move |index, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.rating = index;

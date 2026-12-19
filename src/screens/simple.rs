@@ -431,6 +431,7 @@ impl Render for SimpleForm {
                 key,
                 &labels,
                 self.choices[key],
+                cx,
                 move |index, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         this.choices.insert(key, index);

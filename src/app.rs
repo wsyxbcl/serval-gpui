@@ -14,7 +14,7 @@ use crate::screens::observe::ObserveForm;
 use crate::screens::simple::{self, SimpleForm};
 use crate::screens::translate::TranslateForm;
 use crate::screens::update::UpdateForm;
-use crate::screens::{Form, ScreenId, groups};
+use crate::screens::{Form, ScreenId, groups, maintenance_items};
 use crate::scroll_area::with_scrollbar;
 use crate::serval::{self, ServalStatus};
 use crate::settings::{Appearance, Settings};
@@ -105,6 +105,7 @@ pub struct Waxbill {
     /// Where the page and the sidebar are scrolled, for their scrollbars.
     page_scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
+    more_tools_open: bool,
     next_run_id: u64,
     pub(crate) help: crate::help::HelpState,
     focus: FocusHandle,
@@ -190,6 +191,7 @@ impl Waxbill {
             quit_when_stopped: false,
             page_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
+            more_tools_open: false,
             next_run_id: 0,
             help: Default::default(),
             focus,
@@ -835,6 +837,12 @@ impl Waxbill {
         }
     }
 
+    fn screen_has_help(&self) -> bool {
+        self.handoff.is_none()
+            && (self.form().is_some()
+                || matches!(self.screen, ScreenId::Browse | ScreenId::Progress))
+    }
+
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let (dot, label) = match &self.serval {
@@ -854,6 +862,7 @@ impl Waxbill {
                 t("未找到 Serval", "Serval not found").to_string(),
             ),
         };
+        let has_help = self.screen_has_help();
         TitleBar::new()
             .h(tokens.px("titlebar-h"))
             .on_close_window(cx.listener(|this, _, window, cx| {
@@ -870,7 +879,7 @@ impl Waxbill {
                         // The bird carries the design language: shown at a size where it reads.
                         h_flex()
                             .gap(tokens.px("space-2"))
-                            .child(img(self.icon.clone()).size(px(30.)))
+                            .child(img(self.icon.clone()).size(px(28.)))
                             .child(
                                 div()
                                     .text_size(tokens.px("text-lg"))
@@ -881,10 +890,10 @@ impl Waxbill {
                     .child(
                         h_flex()
                             // On Windows the title bar is a drag area; occluding it here lets clicks reach the pill and the
-                            // settings button instead of grabbing the window.
+                            // help button instead of grabbing the window.
                             .id("title-actions")
                             .occlude()
-                            .gap(tokens.px("space-3"))
+                            .gap(tokens.px("space-2"))
                             .child(
                                 h_flex()
                                     .id("serval-pill")
@@ -902,15 +911,18 @@ impl Waxbill {
                                         cx.notify();
                                     })),
                             )
-                            .child(
-                                Button::new("settings")
-                                    .ghost()
-                                    .icon(Icon::new(IconName::Settings))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.go(ScreenId::Settings, cx);
-                                        cx.notify();
-                                    })),
-                            ),
+                            .when(has_help, |row| {
+                                row.child(
+                                    Button::new("title-help")
+                                        .ghost()
+                                        .small()
+                                        .icon(Icon::new(IconName::BookOpen))
+                                        .label(t("帮助", "Help"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_help(cx)
+                                        })),
+                                )
+                            }),
                     ),
             )
     }
@@ -930,25 +942,26 @@ impl Waxbill {
             .when(active, |item| {
                 item.bg(cx.theme().sidebar_accent)
                     .text_color(cx.theme().foreground)
+                    .font_medium()
                     .child(
                         div()
                             .absolute()
-                            .left(px(-8.))
-                            .top(px(8.))
+                            .left(px(0.))
+                            .top(px(7.))
                             .w(px(3.))
-                            .h(px(18.))
-                            .rounded_full()
+                            .h(px(20.))
+                            .rounded_r_full()
                             .bg(tokens.color("accent")),
                     )
             })
             .when(!active, |item| {
                 item.hover(|item| item.bg(cx.theme().sidebar_accent.opacity(0.6)))
             })
-            .child(
-                Icon::new(id.icon())
-                    .size(px(15.))
-                    .text_color(cx.theme().muted_foreground),
-            )
+            .child(Icon::new(id.icon()).size(px(15.)).text_color(if active {
+                cx.theme().foreground
+            } else {
+                cx.theme().muted_foreground
+            }))
             // A long name (English) ends in "…" rather than running past the sidebar.
             .child(div().flex_1().min_w_0().truncate().child(id.label()))
             .when(self.running_screen() == Some(id), |item| {
@@ -967,17 +980,48 @@ impl Waxbill {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let mut list = v_flex().gap(px(2.));
-        for (title, items) in groups() {
+        for (idx, (title, items)) in groups().into_iter().enumerate() {
             list = list.child(
                 div()
                     .px(tokens.px("space-3"))
-                    .pt(tokens.px("space-4"))
+                    .pt(if idx == 0 {
+                        tokens.px("space-2")
+                    } else {
+                        tokens.px("space-4")
+                    })
                     .pb(tokens.px("space-1"))
-                    .text_size(tokens.px("text-sm"))
+                    .text_size(tokens.px("text-xs"))
+                    .font_medium()
                     .text_color(cx.theme().muted_foreground)
                     .child(title),
             );
             for id in items {
+                list = list.child(self.sidebar_item(*id, cx));
+            }
+        }
+        let maintenance = maintenance_items();
+        let maintenance_open = self.more_tools_open || maintenance.contains(&self.screen);
+        list = list.child(
+            h_flex()
+                .id("nav-more-tools")
+                .mt(tokens.px("space-3"))
+                .px(tokens.px("space-3"))
+                .py(tokens.px("space-1"))
+                .gap(tokens.px("space-1"))
+                .rounded(tokens.px("radius-sm"))
+                .cursor_pointer()
+                .text_size(tokens.px("text-xs"))
+                .text_color(cx.theme().muted_foreground)
+                .hover(|d| d.text_color(cx.theme().foreground))
+                .child(if maintenance_open { "▾" } else { "▸" })
+                .child(t("更多维护工具", "Maintenance tools"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.more_tools_open = !this.more_tools_open;
+                    cx.notify();
+                })),
+        );
+        if maintenance_open {
+            for id in maintenance {
                 list = list.child(self.sidebar_item(*id, cx));
             }
         }
@@ -991,8 +1035,6 @@ impl Waxbill {
             .text_color(cx.theme().sidebar_foreground)
             .border_r_1()
             .border_color(cx.theme().border)
-            // Twelve entries under five headings: on a short window the groups scroll, Settings stays put. The
-            // side padding is inside the scroll area, which clips: the selected item's coral marker sits in it.
             .child(with_scrollbar(
                 div().flex_1().min_h_0(),
                 div()
@@ -1108,7 +1150,7 @@ impl Waxbill {
         )
     }
 
-    fn render_heading(&self, summary: &'static str, help: bool, cx: &mut Context<Self>) -> Div {
+    fn render_heading(&self, summary: &'static str, cx: &mut Context<Self>) -> Div {
         let tokens = cx.tokens();
         v_flex()
             .gap(tokens.px("space-1"))
@@ -1119,41 +1161,29 @@ impl Waxbill {
                     .child(self.screen.label()),
             )
             .child(
-                h_flex()
-                    .gap(tokens.px("space-1"))
+                div()
                     .text_size(tokens.px("text-sm"))
                     .text_color(cx.theme().muted_foreground)
-                    .child(summary)
-                    .when(help, |line| {
-                        line.child(
-                            div()
-                                .id("help-link")
-                                .cursor_pointer()
-                                .text_color(tokens.color("accent"))
-                                .child(t("帮助", "Help"))
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_help(cx))),
-                        )
-                    }),
+                    .child(summary),
             )
     }
 
     fn render_screen(&self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens().clone();
         let form = self.form();
+
+        // Split-workspace screens (currently Media Redaction) own their full-bleed canvas and bottom run bar.
+        if self.handoff.is_none() && self.screen.layout() == crate::ui::PageLayout::SplitWorkspace {
+            return v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.redaction.clone())
+                .into_any_element();
+        }
+
         let content = if let Some(page) = &self.handoff {
             self.render_handoff(page, cx)
-        } else if self.screen == ScreenId::Redaction {
-            v_flex()
-                .gap(tokens.px("space-5"))
-                .child(self.render_heading(
-                    t(
-                        "导出已清理内嵌元数据的 JPEG 和 MP4 副本。",
-                        "Export JPEG and MP4 copies with cleaned embedded metadata.",
-                    ),
-                    false,
-                    cx,
-                ))
-                .child(self.redaction.clone())
         } else if self.screen == ScreenId::Progress {
             v_flex()
                 .gap(tokens.px("space-5"))
@@ -1162,7 +1192,6 @@ impl Waxbill {
                         "查看任务文件夹中已标注和待标注的媒体。",
                         "Check labeled and pending media in a task folder.",
                     ),
-                    true,
                     cx,
                 ))
                 .child(self.progress.clone())
@@ -1175,7 +1204,6 @@ impl Waxbill {
                         "打开标签表，按条件筛选后，在 Caracal 或本地文件管理器中查看媒体。",
                         "Open a tags table, filter it, and view the media in Caracal or your file manager.",
                     ),
-                    true,
                     cx,
                 ))
                 .child(self.browse.clone())
@@ -1187,7 +1215,6 @@ impl Waxbill {
                         "修改会立即生效并保存。",
                         "Changes apply at once and are saved.",
                     ),
-                    false,
                     cx,
                 ))
                 .child(self.render_settings(cx))
@@ -1202,7 +1229,7 @@ impl Waxbill {
             });
             v_flex()
                 .gap(tokens.px("space-5"))
-                .child(self.render_heading(summary, form.is_some(), cx))
+                .child(self.render_heading(summary, cx))
                 .children(self.render_results(cx))
                 .children(form.as_ref().map(|form| {
                     // While its command runs, the form shows what is running and cannot be changed.
@@ -1215,17 +1242,16 @@ impl Waxbill {
         };
         let body = with_scrollbar(
             div().flex_1().min_h_0(),
-            div().id("screen").size_full().overflow_y_scroll().child(
-                div()
-                    .max_w(tokens.px("content-max-w"))
-                    .px(tokens.px("space-6"))
-                    .py(tokens.px("space-5"))
-                    .child(content),
-            ),
+            div()
+                .id("screen")
+                .size_full()
+                .overflow_y_scroll()
+                .child(crate::ui::centered_stage(content, cx)),
             &self.page_scroll,
             "page",
         );
         let bar = form.as_ref().map(|form| self.bar(form, cx));
+        let max_w = Some(tokens.px("content-max-w"));
         v_flex()
             .flex_1()
             .min_w_0()
@@ -1234,6 +1260,7 @@ impl Waxbill {
             .children(bar.map(|bar| {
                 run_bar(
                     bar,
+                    max_w,
                     cx.listener(|this, _, _, cx| this.run_or_stop(cx)),
                     cx.listener(|this, _, _, cx| this.cancel(cx)),
                     cx,

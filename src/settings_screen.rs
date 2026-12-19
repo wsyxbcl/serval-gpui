@@ -7,7 +7,7 @@ use crate::screens::form::{Tone, card, help_line, segmented};
 use crate::serval::ServalStatus;
 use crate::settings::{Appearance, Settings};
 use crate::theme::TokensExt;
-use gpui_kit::component::button::{Button, ButtonGroup};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
@@ -166,7 +166,7 @@ impl Waxbill {
     pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> Div {
         let tokens = cx.tokens().clone();
         let settings = cx.default_global::<Settings>().clone();
-        let row = |label: &'static str, control: ButtonGroup| {
+        let row = |label: &'static str, control: Div| {
             h_flex()
                 .justify_between()
                 .py(tokens.px("space-2"))
@@ -182,6 +182,7 @@ impl Waxbill {
                     "language",
                     &["中文", "English"],
                     (language() == Language::English) as usize,
+                    cx,
                     cx.listener_for_index(|this, index, window, cx| {
                         this.set_language(
                             if index == 1 {
@@ -210,6 +211,7 @@ impl Waxbill {
                         Appearance::Light => 1,
                         Appearance::Dark => 2,
                     },
+                    cx,
                     cx.listener_for_index(|this, index, window, cx| {
                         let appearance =
                             [Appearance::System, Appearance::Light, Appearance::Dark][index];

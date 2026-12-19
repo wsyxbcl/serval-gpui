@@ -1002,6 +1002,7 @@ impl Render for ExtractForm {
                 "extract-rating",
                 &[t("全部", "All"), "≥ 3", "≥ 4", "5"],
                 self.rating,
+                cx,
                 {
                     let this = cx.entity().downgrade();
                     move |index, _, cx| {
@@ -1016,35 +1017,45 @@ impl Render for ExtractForm {
                 .when(
                     matches!(&self.table,TableState::Read(t) if t.has_events),
                     |card| {
-                        card.child(segmented(
-                            "extract-unit",
-                            &[
-                                t("按媒体", "Media"),
-                                t("按物种选事件", "Events by species"),
-                                t("按编号选事件", "Events by ID"),
-                            ],
-                            self.unit as usize,
-                            {
-                                let this = cx.entity().downgrade();
-                                move |index, _, cx| {
-                                    let _ = this.update(cx, |this, cx| {
-                                        let next =
-                                            [Unit::Media, Unit::SpeciesEvents, Unit::EventIds]
-                                                [index];
-                                        if this.unit == Unit::Media && next != Unit::Media {
-                                            this.media_keep_dirs = this.keep_dirs;
-                                            this.keep_dirs = Some(0);
-                                        } else if this.unit != Unit::Media && next == Unit::Media {
-                                            this.keep_dirs = this.media_keep_dirs;
+                        card.child(
+                            h_flex().child(
+                                segmented(
+                                    "extract-unit",
+                                    &[
+                                        t("按媒体", "Media"),
+                                        t("按物种选事件", "Events by species"),
+                                        t("按编号选事件", "Events by ID"),
+                                    ],
+                                    self.unit as usize,
+                                    cx,
+                                    {
+                                        let this = cx.entity().downgrade();
+                                        move |index, _, cx| {
+                                            let _ = this.update(cx, |this, cx| {
+                                                let next = [
+                                                    Unit::Media,
+                                                    Unit::SpeciesEvents,
+                                                    Unit::EventIds,
+                                                ][index];
+                                                if this.unit == Unit::Media && next != Unit::Media {
+                                                    this.media_keep_dirs = this.keep_dirs;
+                                                    this.keep_dirs = Some(0);
+                                                } else if this.unit != Unit::Media
+                                                    && next == Unit::Media
+                                                {
+                                                    this.keep_dirs = this.media_keep_dirs;
+                                                }
+                                                this.unit = next;
+                                                this.rating = 0;
+                                                this.selected.clear();
+                                                this.refresh(cx);
+                                            });
                                         }
-                                        this.unit = next;
-                                        this.rating = 0;
-                                        this.selected.clear();
-                                        this.refresh(cx);
-                                    });
-                                }
-                            },
-                        ))
+                                    },
+                                )
+                                .min_w(px(390.)),
+                            ),
+                        )
                     },
                 )
                 .child(

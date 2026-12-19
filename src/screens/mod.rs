@@ -31,19 +31,26 @@ pub enum ScreenId {
     Settings,
 }
 
-/// Sidebar groups, in order. Settings sits at the bottom, outside the groups.
-pub fn groups() -> [(&'static str, &'static [ScreenId]); 5] {
+/// Primary sidebar groups (no artificial step numbers or emoji). Settings sits at the bottom.
+pub fn groups() -> [(&'static str, &'static [ScreenId]); 3] {
     use ScreenId::*;
     [
-        (t("数据分析", "Data analysis"), &[Observe, Capture, Browse]),
-        (t("元数据", "Metadata"), &[XmpInit, XmpUpdate, XmpSync]),
-        (t("文件导出", "Export"), &[Extract, XmpCopy]),
-        (t("数据整理", "Data wrangling"), &[Rename, Align]),
+        (t("数据准备", "Prepare"), &[XmpInit, Rename, Align]),
         (
-            t("工具", "Tools"),
-            &[Progress, Redaction, XmpRemove, Translate],
+            t("标签与核查", "Tags & review"),
+            &[Observe, Progress, Browse, XmpUpdate],
+        ),
+        (
+            t("统计与交付", "Analysis & export"),
+            &[Capture, Extract, Redaction],
         ),
     ]
+}
+
+/// Lower-frequency maintenance tools tucked behind a collapsible disclosure in the sidebar.
+pub fn maintenance_items() -> &'static [ScreenId] {
+    use ScreenId::*;
+    &[XmpSync, Translate, XmpCopy, XmpRemove]
 }
 
 impl ScreenId {
@@ -97,8 +104,8 @@ impl ScreenId {
             Rename => IconName::Pencil,
             Align => IconName::ArrowRightLeft,
             XmpInit => IconName::Plus,
-            Redaction => IconName::Pencil,
-            Progress => IconName::ScanSearch,
+            Redaction => IconName::EyeOff,
+            Progress => IconName::CircleCheck,
             Browse => IconName::LayoutGrid,
             Observe => IconName::ScanSearch,
             Capture => IconName::Timer,
@@ -109,6 +116,13 @@ impl ScreenId {
             XmpCopy => IconName::Copy,
             XmpRemove => IconName::Trash,
             Settings => IconName::Settings,
+        }
+    }
+
+    pub fn layout(self) -> crate::ui::PageLayout {
+        match self {
+            ScreenId::Redaction => crate::ui::PageLayout::SplitWorkspace,
+            _ => crate::ui::PageLayout::CenteredForm,
         }
     }
 }

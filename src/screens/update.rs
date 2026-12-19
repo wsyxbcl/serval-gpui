@@ -674,6 +674,7 @@ impl Render for UpdateForm {
                         t("整表写入", "Write the whole table"),
                     ],
                     self.write as usize,
+                    cx,
                     move |index, window, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.set_write(index == 1, window, cx);
@@ -703,6 +704,7 @@ impl Render for UpdateForm {
                         t("时间", "Time"),
                     ],
                     self.mode,
+                    cx,
                     move |index, _, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.mode = index;

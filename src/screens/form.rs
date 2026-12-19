@@ -3,23 +3,16 @@
 
 use crate::i18n::t;
 use crate::theme::TokensExt;
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Selectable as _, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 
-/// A white card holding one group of fields.
+/// A lightweight form section holding one group of fields (delegated to `ui::section`).
 pub fn card(cx: &App) -> Div {
-    let tokens = cx.tokens();
-    v_flex()
-        .gap(tokens.px("space-4"))
-        .p(tokens.px("space-5"))
-        .bg(tokens.color("surface"))
-        .border_1()
-        .border_color(cx.theme().border)
-        .rounded(tokens.px("radius-md"))
+    crate::ui::section(cx)
 }
 
 /// A field: its label above, its control and help lines below.
@@ -142,52 +135,17 @@ pub fn output_field<V: 'static>(
     on_change: impl Fn(&mut V, Option<PathBuf>, &mut Context<V>) + Clone + 'static,
 ) -> Div {
     let tokens = cx.tokens().clone();
-    let muted = cx.theme().muted_foreground;
     let change = on_change.clone();
     field(t("输出位置", "Output location"), cx)
         .child(
             h_flex()
                 .gap(tokens.px("space-2"))
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h(tokens.px("field-h"))
-                        .px(tokens.px("space-3"))
-                        .gap(tokens.px("space-2"))
-                        .bg(tokens.color("surface"))
-                        .border_1()
-                        .border_color(tokens.color("input-border"))
-                        .rounded(tokens.px("radius-sm"))
-                        .justify_between()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(tokens.px("text-md"))
-                                .when(root.is_none(), |d| d.text_color(muted))
-                                .child(
-                                    root.map(|p| p.to_string_lossy().to_string())
-                                        .unwrap_or_else(|| {
-                                            t("选择输入后确定", "Set after choosing the input")
-                                                .to_string()
-                                        }),
-                                ),
-                        )
-                        .when(root.is_some(), |d| {
-                            d.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(tokens.px("text-sm"))
-                                    .text_color(muted)
-                                    .child(if custom {
-                                        t("自定义", "custom")
-                                    } else {
-                                        t("默认", "default")
-                                    }),
-                            )
-                        }),
-                )
+                .child(crate::ui::path_display(
+                    root.map(|p| p.to_string_lossy().to_string()),
+                    t("选择输入后确定", "Set after choosing the input"),
+                    root.map(|_| if custom { t("自定义", "custom") } else { t("默认", "default") }),
+                    cx,
+                ))
                 .child(
                     Button::new("choose-output")
                         .label(t("更改…", "Change…"))
@@ -236,21 +194,10 @@ pub fn segmented(
     id: &'static str,
     options: &[&'static str],
     selected: usize,
+    cx: &App,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> ButtonGroup {
-    ButtonGroup::new(id)
-        .outline()
-        .children(
-            options
-                .iter()
-                .enumerate()
-                .map(|(i, label)| Button::new((id, i)).label(*label).selected(i == selected)),
-        )
-        .on_click(move |selected: &Vec<usize>, window, cx| {
-            if let Some(&index) = selected.first() {
-                on_select(index, window, cx);
-            }
-        })
+) -> Div {
+    crate::ui::segmented(id, options, selected, false, cx, on_select)
 }
 
 /// The path level picker (questions.md §2): the sample path as segments; every folder can be chosen, the file

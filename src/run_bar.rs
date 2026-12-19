@@ -4,7 +4,6 @@
 use crate::i18n::t;
 use crate::theme::TokensExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme, Disableable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,15 +26,16 @@ pub struct Bar {
     pub progress: Option<Option<f32>>,
     pub command: String,
     pub button: &'static str,
-    /// The button's shortcut, as a GPUI keystroke ("secondary-enter").
+    /// The button's shortcut, as a GPUI keystroke ("secondary-enter"), or empty for none.
     pub shortcut: &'static str,
     pub enabled: bool,
-    /// A second, quieter button: 取消 while paused.
+    /// A second, quieter button: 取消 while paused (or FFmpeg folder on Redaction).
     pub secondary: Option<&'static str>,
 }
 
 pub fn run_bar<F, G>(
     bar: Bar,
+    max_width: Option<Pixels>,
     on_click: F,
     on_secondary: G,
     cx: &App,
@@ -53,6 +53,7 @@ where
         Tone::Danger => tokens.color("danger"),
     };
     let command = bar.command.clone();
+    let has_command = !command.is_empty();
     let running = bar.tone == Tone::Running;
 
     v_flex()
@@ -70,7 +71,9 @@ where
         })
         .child(
             h_flex()
+                .w_full()
                 .h(tokens.px("runbar-h"))
+                .when_some(max_width, |row, w| row.max_w(w).mx_auto())
                 .px(tokens.px("space-6"))
                 .gap(tokens.px("space-4"))
                 .justify_between()
@@ -94,28 +97,33 @@ where
                                     )
                                 }),
                         )
-                        .child(
-                            div()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .text_size(tokens.px("text-xs"))
-                                .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .child(bar.command),
-                        ),
+                        .when(has_command, |col| {
+                            col.child(
+                                div()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(tokens.px("text-xs"))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(bar.command),
+                            )
+                        }),
                 )
                 .child(
                     h_flex()
                         .gap(tokens.px("space-3"))
-                        .child(
-                            Button::new("copy-command")
-                                .ghost()
-                                .label(t("复制命令", "Copy command"))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        command.clone(),
-                                    ))
-                                }),
-                        )
+                        .when(has_command, |row| {
+                            let cmd = command.clone();
+                            row.child(
+                                Button::new("copy-command")
+                                    .ghost()
+                                    .label(t("复制命令", "Copy command"))
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            cmd.clone(),
+                                        ))
+                                    }),
+                            )
+                        })
                         .when_some(bar.secondary, |row, label| {
                             row.child(
                                 Button::new("run-secondary")
@@ -135,11 +143,9 @@ where
                                 })
                                 .disabled(!bar.enabled)
                                 .label(bar.button)
-                                .child(
-                                    Kbd::new(Keystroke::parse(bar.shortcut).unwrap())
-                                        .outline()
-                                        .ml(tokens.px("space-2")),
-                                )
+                                .when(!bar.shortcut.is_empty(), |btn| {
+                                    btn.child(crate::ui::shortcut_kbd(bar.shortcut, !running, cx))
+                                })
                                 .on_click(on_click),
                         ),
                 ),

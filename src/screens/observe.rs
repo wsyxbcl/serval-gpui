@@ -2,7 +2,8 @@
 
 use super::Plan;
 use super::form::{
-    FolderCount, Tone, accept_drop, card, count_folder, field, help_line, output_field, pick_folder,
+    FolderCount, Tone, accept_drop, card, count_folder, field, help_line, output_field,
+    pick_folder, segmented,
 };
 use crate::i18n::{count, t};
 use crate::output;
@@ -10,7 +11,6 @@ use crate::theme::TokensExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -399,51 +399,63 @@ impl Render for ObserveForm {
                 cx,
             ))
             .child(
-                field(t("读取来源", "Read from"), cx).child(
-                    RadioGroup::horizontal("source")
-                        .child(Radio::new("source-media").label(t("媒体文件", "Media files")))
-                        .child(Radio::new("source-xmp").label(t("XMP sidecar", "XMP sidecars")))
-                        .selected_index(Some(self.read_sidecars as usize))
-                        .on_click(cx.listener(|this, index: &usize, _, cx| {
-                            this.read_sidecars = *index == 1;
-                            cx.notify();
-                        })),
-                ),
-            )
-            .when(self.supports_gps, |card| {
-                card.child(
-                    Checkbox::new("observe-gps")
-                        .label(t("读取 GPS 坐标", "Read GPS coordinates"))
-                        .checked(self.gps)
-                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            this.gps = *checked;
-                            cx.notify();
-                        })),
-                )
-            })
-            .child(
-                field(t("媒体类型", "Media types"), cx).child(
-                    h_flex()
-                        .gap(tokens.px("space-5"))
-                        .child(
-                            Checkbox::new("images")
-                                .label(t("图片", "Images"))
-                                .checked(self.images)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.images = *checked;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Checkbox::new("videos")
-                                .label(t("视频", "Videos"))
-                                .checked(self.videos)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.videos = *checked;
-                                    cx.notify();
-                                })),
+                h_flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(tokens.px("space-6"))
+                    .child(
+                        field(t("读取来源", "Read from"), cx).child(h_flex().child(segmented(
+                            "observe-source",
+                            &[t("媒体文件", "Media files"), t("XMP sidecar", "XMP sidecars")],
+                            self.read_sidecars as usize,
+                            cx,
+                            {
+                                let this = cx.entity().downgrade();
+                                move |index, _, cx| {
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.read_sidecars = index == 1;
+                                        cx.notify();
+                                    });
+                                }
+                            },
+                        ))),
+                    )
+                    .child(
+                        field(t("包含内容", "Include"), cx).child(
+                            h_flex()
+                                .pt(px(5.))
+                                .gap(tokens.px("space-5"))
+                                .child(
+                                    Checkbox::new("images")
+                                        .label(t("图片", "Images"))
+                                        .checked(self.images)
+                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                            this.images = *checked;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Checkbox::new("videos")
+                                        .label(t("视频", "Videos"))
+                                        .checked(self.videos)
+                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                            this.videos = *checked;
+                                            cx.notify();
+                                        })),
+                                )
+                                .when(self.supports_gps, |row| {
+                                    row.child(
+                                        Checkbox::new("observe-gps")
+                                            .label(t("读取 GPS 坐标", "Read GPS coordinates"))
+                                            .checked(self.gps)
+                                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                                this.gps = *checked;
+                                                cx.notify();
+                                            })),
+                                    )
+                                }),
                         ),
-                ),
+                    ),
             );
 
         let output_card = card(cx)
