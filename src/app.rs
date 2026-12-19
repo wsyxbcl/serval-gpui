@@ -24,7 +24,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::theme::ThemeMode;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, StyledExt, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable as _, StyledExt, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -922,7 +922,20 @@ impl Waxbill {
                                             this.toggle_help(cx)
                                         })),
                                 )
-                            }),
+                            })
+                            .child(
+                                Button::new("title-settings")
+                                    .ghost()
+                                    .small()
+                                    .selected(self.screen == ScreenId::Settings)
+                                    .icon(Icon::new(IconName::Settings))
+                                    .label(t("设置", "Settings"))
+                                    .tooltip(t("设置 (Ctrl+,)", "Settings (Ctrl+,)"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.go(ScreenId::Settings, cx);
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
     }
@@ -1046,11 +1059,6 @@ impl Waxbill {
                 &self.nav_scroll,
                 "nav",
             ))
-            .child(
-                div()
-                    .px(tokens.px("space-2"))
-                    .child(self.sidebar_item(ScreenId::Settings, cx)),
-            )
     }
 
     fn render_results(&self, cx: &mut Context<Self>) -> Option<Div> {

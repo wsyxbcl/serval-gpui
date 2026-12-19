@@ -118,13 +118,14 @@ pub fn field_row(cx: &App) -> Div {
 }
 
 /// Canonical single-line text/path input locked to `--field-h` (`34px`).
-/// Always matches adjacent [`outline_button`] and [`path_display`] heights to `0.0px`.
+/// Calls `Styled::h` explicitly because `Input::h` shadows it and only applies to multi-line inputs.
 pub fn text_input(state: &Entity<InputState>, disabled: bool, cx: &App) -> Input {
     let tokens = cx.tokens();
-    Input::new(state)
+    let input = Input::new(state)
         .disabled(disabled)
-        .h(tokens.px("field-h"))
-        .bg(tokens.color("surface"))
+        .bg(tokens.color("surface"));
+    let input = <Input as Styled>::h(input, tokens.px("field-h"));
+    <Input as Styled>::py(input, px(0.))
 }
 
 /// Canonical inline form outline button locked to `--field-h` (`34px`).
