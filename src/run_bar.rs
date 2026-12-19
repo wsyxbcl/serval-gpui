@@ -1,5 +1,5 @@
-//! The run bar (Design/spec/run.md §1): what will happen, what is happening or what happened, the exact command,
-//! and the screen's one primary button (with 取消 beside it while a run is paused).
+//! The run bar (Design/spec/run.md §1): one calm status line on the left, quiet utility actions
+//! (copy CLI command, cancel while paused, or FFmpeg folder), and the screen's single primary button.
 
 use crate::i18n::t;
 use crate::theme::TokensExt;
@@ -33,6 +33,31 @@ pub struct Bar {
     pub secondary: Option<&'static str>,
 }
 
+fn shortcut_hint(button: &str, shortcut: &str) -> String {
+    let key = match shortcut {
+        "secondary-enter" => {
+            if cfg!(target_os = "macos") {
+                "⌘⏎"
+            } else {
+                "Ctrl+Enter"
+            }
+        }
+        "secondary-." => {
+            if cfg!(target_os = "macos") {
+                "⌘."
+            } else {
+                "Ctrl+."
+            }
+        }
+        other => other,
+    };
+    if key.is_empty() {
+        button.to_owned()
+    } else {
+        format!("{button} ({key})")
+    }
+}
+
 pub fn run_bar<F, G>(
     bar: Bar,
     max_width: Option<Pixels>,
@@ -47,7 +72,7 @@ where
     let tokens = cx.tokens();
     let dot = match bar.tone {
         Tone::Idle => tokens.color("subtle-foreground"),
-        Tone::Running => tokens.color("primary"),
+        Tone::Running => tokens.color("accent"),
         Tone::Success => tokens.color("success"),
         Tone::Warning => tokens.color("warning"),
         Tone::Danger => tokens.color("danger"),
@@ -55,6 +80,7 @@ where
     let command = bar.command.clone();
     let has_command = !command.is_empty();
     let running = bar.tone == Tone::Running;
+    let primary_tip = shortcut_hint(bar.button, bar.shortcut);
 
     v_flex()
         .flex_shrink_0()
@@ -78,45 +104,37 @@ where
                 .gap(tokens.px("space-4"))
                 .justify_between()
                 .child(
-                    v_flex()
+                    h_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(tokens.px("space-1"))
-                        .child(
-                            h_flex()
-                                .gap(tokens.px("space-2"))
-                                .text_size(tokens.px("text-md"))
-                                .child(div().size(px(8.)).rounded_full().bg(dot))
-                                .child(div().font_semibold().child(bar.title))
-                                .when(!bar.detail.is_empty(), |row| {
-                                    row.child(
-                                        div()
-                                            .truncate()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(format!("· {}", bar.detail)),
-                                    )
-                                }),
-                        )
-                        .when(has_command, |col| {
-                            col.child(
+                        .items_center()
+                        .gap(tokens.px("space-2"))
+                        .text_size(tokens.px("text-md"))
+                        .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(dot))
+                        .child(div().font_semibold().whitespace_nowrap().child(bar.title))
+                        .when(!bar.detail.is_empty(), |row| {
+                            row.child(
                                 div()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(tokens.px("text-xs"))
-                                    .text_color(cx.theme().muted_foreground)
+                                    .flex_1()
+                                    .min_w_0()
                                     .truncate()
-                                    .child(bar.command),
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("· {}", bar.detail)),
                             )
                         }),
                 )
                 .child(
                     h_flex()
-                        .gap(tokens.px("space-3"))
+                        .flex_shrink_0()
+                        .gap(tokens.px("space-2"))
                         .when(has_command, |row| {
                             let cmd = command.clone();
+                            let tip = command.clone();
                             row.child(
                                 Button::new("copy-command")
-                                    .ghost()
+                                    .outline()
                                     .label(t("复制命令", "Copy command"))
+                                    .tooltip(tip)
                                     .on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             cmd.clone(),
@@ -143,9 +161,7 @@ where
                                 })
                                 .disabled(!bar.enabled)
                                 .label(bar.button)
-                                .when(!bar.shortcut.is_empty(), |btn| {
-                                    btn.child(crate::ui::shortcut_kbd(bar.shortcut, !running, cx))
-                                })
+                                .tooltip(primary_tip)
                                 .on_click(on_click),
                         ),
                 ),

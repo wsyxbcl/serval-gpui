@@ -844,8 +844,11 @@ impl ExtractForm {
             chip(0, t("只要文件", "File only").to_string())
                 .map(|c| {
                     if file_only {
-                        c.bg(tokens.color("primary"))
-                            .text_color(tokens.color("primary-foreground"))
+                        c.bg(tokens.color("segmented-active-bg"))
+                            .border_1()
+                            .border_color(tokens.color("accent"))
+                            .text_color(tokens.color("segmented-active-fg"))
+                            .font_semibold()
                     } else {
                         c.bg(tokens.color("surface"))
                             .border_1()
@@ -872,12 +875,15 @@ impl ExtractForm {
             } else {
                 let keep = last - level;
                 let c = if top == Some(level) {
-                    c.bg(tokens.color("primary"))
-                        .text_color(tokens.color("primary-foreground"))
-                } else if top.is_some_and(|top| level > top) {
-                    c.bg(tokens.color("primary").opacity(0.12))
+                    c.bg(tokens.color("segmented-active-bg"))
                         .border_1()
-                        .border_color(tokens.color("primary").opacity(0.25))
+                        .border_color(tokens.color("accent"))
+                        .text_color(tokens.color("segmented-active-fg"))
+                        .font_semibold()
+                } else if top.is_some_and(|top| level > top) {
+                    c.bg(tokens.color("segmented-active-bg"))
+                        .border_1()
+                        .border_color(tokens.color("accent").opacity(0.35))
                 } else {
                     c.bg(tokens.color("surface"))
                         .border_1()
@@ -1082,25 +1088,32 @@ impl Render for ExtractForm {
                 field(t("整理方式", "Organise"), cx)
                     .child(
                         h_flex()
-                            .gap(tokens.px("space-5"))
-                            .when(self.unit == Unit::Media,|row| row.child(
-                                Checkbox::new("species-folders")
-                                    .label(t("按物种分子文件夹", "A folder per species"))
-                                    .checked(self.species_folders)
-                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.species_folders = *checked;
+                            .flex_wrap()
+                            .gap(px(18.))
+                            .when(self.unit == Unit::Media, |row| {
+                                row.child(crate::ui::checkbox(
+                                    "species-folders",
+                                    t("按物种分子文件夹", "A folder per species"),
+                                    self.species_folders,
+                                    false,
+                                    cx,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.species_folders = !this.species_folders;
                                         cx.notify();
-                                    })),
-                            ))
-                            .child(
-                                Checkbox::new("rename")
-                                    .label(t("文件名加上标签", "Add the tags to file names"))
-                                    .checked(self.rename)
-                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.rename = *checked;
-                                        cx.notify();
-                                    })),
-                            ),
+                                    }),
+                                ))
+                            })
+                            .child(crate::ui::checkbox(
+                                "rename",
+                                t("文件名加上标签", "Add the tags to file names"),
+                                self.rename,
+                                false,
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.rename = !this.rename;
+                                    cx.notify();
+                                }),
+                            )),
                     )
                     .when(self.rename, |f| {
                         f.child(help_line(

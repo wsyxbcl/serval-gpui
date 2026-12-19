@@ -11,7 +11,7 @@ use crate::table::Csv;
 use crate::theme::TokensExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{BTreeMap, HashMap};
@@ -304,8 +304,11 @@ impl TranslateForm {
                     .cursor_pointer()
                     .map(|chip| {
                         if selected {
-                            chip.bg(tokens.color("primary"))
-                                .text_color(tokens.color("primary-foreground"))
+                            chip.bg(tokens.color("segmented-active-bg"))
+                                .border_1()
+                                .border_color(tokens.color("accent"))
+                                .text_color(tokens.color("segmented-active-fg"))
+                                .font_semibold()
                         } else {
                             chip.bg(tokens.color("surface"))
                                 .border_1()

@@ -4,60 +4,56 @@
  * :root is the light appearance; [data-appearance="dark"] the dark one. */
 
 :root {
-  /* Brand (from the app icon): plumage greys, deep charcoal ink, and the coral-red bill. */
-  --brand-ink: #1e2022;
-  --brand-bill: #e05250;
+  /* Brand (sampled directly from assets/icons/io.github.wsyxbcl.waxbill.png):
+   * neutral plumage greys, charcoal ink, and the bird's exact eye-mask red (#c65050). */
+  --brand-ink: #18181b;
+  --brand-bill: #c65050;
 
-  /* Surfaces */
-  --background: #f8f7f4;          /* window: warm paper */
-  --surface: #ffffff;             /* inputs, popovers, active pills, run bar */
-  --sidebar: #f1efe9;
-  --sidebar-foreground: #4a4843;
+  /* Surfaces (pure neutral, zero yellow cast) */
+  --background: #ffffff;          /* main canvas */
+  --surface: #ffffff;             /* inputs, popovers, controls, run bar */
+  --sidebar: #f5f5f6;
+  --sidebar-foreground: #52525b;
   --sidebar-active: #ffffff;
-  --preview-canvas: #efede8;      /* neutral surround for media preview panes */
-  --overlay: rgba(30, 32, 34, 0.32);
+  --preview-canvas: #f5f5f6;      /* neutral surround for media preview panes */
+  --overlay: rgba(24, 24, 27, 0.34);
 
   /* Text */
-  --foreground: #1e2022;
-  --muted-foreground: #6c6a64;
-  --subtle-foreground: #9a968e;   /* placeholders, disabled */
+  --foreground: #18181b;
+  --muted-foreground: #6b7280;
+  --subtle-foreground: #9ca3af;   /* placeholders, disabled */
 
   /* Lines and fills */
-  --border: #e5e2da;
-  --input-border: #d2cec4;
-  --muted: #efede6;               /* quiet fills: badges, code, table head */
-  --ring: #3d4045;                /* keyboard focus */
+  --border: #e4e4e7;
+  --input-border: #d4d4d8;
+  --muted: #f4f4f5;               /* quiet fills: code, table head, hover */
+  --ring: #c65050;                /* keyboard focus */
 
   /* Actions */
-  --primary: #1e2022;             /* the one primary button per screen */
-  --primary-hover: #323539;
+  --primary: #18181b;             /* the one primary button per screen */
+  --primary-hover: #2f2f35;
   --primary-foreground: #ffffff;
-  --accent: var(--brand-bill);    /* selected navigation marker, links in text */
-  --scrollbar-thumb: rgba(224, 82, 80, 0.42);  /* the bill, softened: shown only where a page is too long */
+  --accent: var(--brand-bill);    /* selected sidebar marker, checkboxes, progress, links */
+  --scrollbar-thumb: rgba(198, 80, 80, 0.38);
   --scrollbar-thumb-hover: var(--brand-bill);
 
   /* Component semantics (shared by src/ui.rs) */
-  --segmented-track: #ece9e2;     /* recessed trough for segmented controls */
-  --segmented-active: #ffffff;    /* elevated active segment */
-  --chip-active-bg: #eeeeeb;      /* selected multi-select filter chip */
-  --chip-active-border: #8d8b85;
-  --chip-active-fg: #1e2022;
-  --kbd-on-primary-bg: rgba(255, 255, 255, 0.16);
-  --kbd-on-primary-border: rgba(255, 255, 255, 0.28);
-  --kbd-on-primary-fg: rgba(255, 255, 255, 0.92);
+  --segmented-active-bg: #fcedec;
+  --segmented-active-fg: #a63838;
+  --segmented-hover-bg: #f4f4f5;
 
   /* Status */
   --success: #2f7d4f;
   --success-soft: #e6f2ea;
   --warning: #a86512;
   --warning-soft: #fbf0dc;
-  --danger: #c43127;
-  --danger-soft: #fbeae8;
-  --info-soft: #efede6;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --info-soft: #f4f4f5;
 
   /* Progress */
-  --progress-track: #e6e3db;
-  --progress-bar: var(--primary);
+  --progress-track: #e4e4e7;
+  --progress-bar: var(--accent);
 
   /* Type: system UI faces; CJK falls back to the platform's Chinese UI font. */
   --font-ui: "Inter", "Segoe UI", "SF Pro Text", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -81,7 +77,7 @@
   --space-6: 32px;
 
   /* Radii */
-  --radius-sm: 6px;   /* fields, buttons, chips */
+  --radius-sm: 6px;   /* fields, buttons, segmented bars */
   --radius-md: 8px;   /* sections, panels */
   --radius-lg: 12px;  /* dialogs */
 
@@ -94,12 +90,12 @@
   --content-max-w: 920px;
   --split-panel-w: 380px;
   --titlebar-h: 44px;
-  --runbar-h: 64px;
+  --runbar-h: 56px;
   --field-h: 34px;
 
   /* Elevation */
-  --shadow-card: 0 1px 2px rgba(30, 32, 34, 0.06);
-  --shadow-dialog: 0 12px 32px rgba(30, 32, 34, 0.18);
+  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.05);
+  --shadow-dialog: 0 12px 32px rgba(24, 24, 27, 0.16);
 
   /* Motion */
   --motion-fast-ms: 120ms;     /* hover, press */
@@ -108,50 +104,45 @@
 }
 
 [data-appearance="dark"] {
-  --background: #171716;
-  --surface: #1f1f1d;
-  --sidebar: #121211;
-  --sidebar-foreground: #b8b5ae;
-  --sidebar-active: #272724;
-  --preview-canvas: #111110;
-  --overlay: rgba(0, 0, 0, 0.54);
+  --background: #161618;
+  --surface: #1c1c1f;
+  --sidebar: #111113;
+  --sidebar-foreground: #a1a1aa;
+  --sidebar-active: #232327;
+  --preview-canvas: #111113;
+  --overlay: rgba(0, 0, 0, 0.56);
 
-  --foreground: #efeee9;
-  --muted-foreground: #9c9991;
-  --subtle-foreground: #6b6963;
+  --foreground: #f4f4f5;
+  --muted-foreground: #a1a1aa;
+  --subtle-foreground: #71717a;
 
-  --border: #2d2d29;
-  --input-border: #403f3a;
-  --muted: #252522;
-  --ring: #c4c1b8;
+  --border: #27272a;
+  --input-border: #3f3f46;
+  --muted: #232327;
+  --ring: #e26a6a;
 
-  --primary: #efeee9;
-  --primary-hover: #ffffff;
-  --primary-foreground: #171716;
-  --accent: #f0716f;
-  --scrollbar-thumb: rgba(240, 113, 111, 0.45);
-  --scrollbar-thumb-hover: #f0716f;
+  --primary: #f4f4f5;
+  --primary-hover: #e4e4e7;
+  --primary-foreground: #141416;
+  --accent: #e26a6a;           /* lifted between icon eye-mask #c65050 and bill #ff7070 */
+  --scrollbar-thumb: rgba(226, 106, 106, 0.42);
+  --scrollbar-thumb-hover: #e26a6a;
 
-  --segmented-track: #111110;
-  --segmented-active: #2a2a27;
-  --chip-active-bg: #2c2c28;
-  --chip-active-border: #6f6d66;
-  --chip-active-fg: #efeee9;
-  --kbd-on-primary-bg: rgba(23, 23, 22, 0.12);
-  --kbd-on-primary-border: rgba(23, 23, 22, 0.24);
-  --kbd-on-primary-fg: #171716;
+  --segmented-active-bg: rgba(226, 106, 106, 0.16);
+  --segmented-active-fg: #f4a3a3;
+  --segmented-hover-bg: #232327;
 
-  --success: #6fbf8b;
-  --success-soft: #1b2c21;
+  --success: #5cc185;
+  --success-soft: #1b2d22;
   --warning: #e0a050;
-  --warning-soft: #302617;
-  --danger: #f07b72;
-  --danger-soft: #351d1b;
-  --info-soft: #252522;
+  --warning-soft: #312718;
+  --danger: #f08070;
+  --danger-soft: #3a1f1c;
+  --info-soft: #232327;
 
-  --progress-track: #2d2d29;
-  --progress-bar: var(--primary);
+  --progress-track: #27272a;
+  --progress-bar: var(--accent);
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.52);
 }

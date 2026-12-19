@@ -7,7 +7,7 @@ use crate::settings::Settings;
 use crate::theme::TokensExt;
 use crate::ui;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt,
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt,
     button::Button,
     h_flex,
     input::{Input, InputState},
@@ -469,8 +469,8 @@ impl Render for Redaction {
                     self.metadata.remove_device,
                 ),
             ];
-            let chips = switches.into_iter().map(|(key, label, selected)| {
-                ui::chip(
+            let checkboxes = switches.into_iter().map(|(key, label, selected)| {
+                ui::checkbox(
                     ("remove-field", key),
                     label,
                     selected,
@@ -488,7 +488,7 @@ impl Render for Redaction {
                 )
             });
             metadata_section = metadata_section
-                .child(h_flex().gap(tokens.px("space-2")).flex_wrap().children(chips))
+                .child(h_flex().gap(px(16.)).flex_wrap().children(checkboxes))
                 .child(help_line(
                     t(
                         "保留其他可写字段；未知字段与关键词仍可能含位点，旧预览和不透明厂商块将丢弃。",
@@ -504,8 +504,8 @@ impl Render for Redaction {
                 (2, t("个体", "Individual"), self.metadata.individual),
                 (3, t("评分", "Rating"), self.metadata.rating),
             ];
-            let chips = switches.into_iter().map(|(key, label, selected)| {
-                ui::chip(
+            let checkboxes = switches.into_iter().map(|(key, label, selected)| {
+                ui::checkbox(
                     ("keep-label", key),
                     label,
                     selected,
@@ -523,7 +523,7 @@ impl Render for Redaction {
                 )
             });
             metadata_section = metadata_section
-                .child(h_flex().gap(tokens.px("space-2")).flex_wrap().children(chips))
+                .child(h_flex().gap(px(16.)).flex_wrap().children(checkboxes))
                 .child(help_line(
                     t(
                         "物种、个体和评分适用于 JPEG 内嵌标注；MP4 可保留拍摄时间和音频。",
@@ -631,10 +631,6 @@ impl Render for Redaction {
         picture_section = picture_section
             .child(
                 div()
-                    .px(tokens.px("space-3"))
-                    .py(tokens.px("space-2"))
-                    .rounded(tokens.px("radius-sm"))
-                    .bg(cx.theme().secondary)
                     .text_size(tokens.px("text-sm"))
                     .font_medium()
                     .child(rule.clone()),
@@ -750,25 +746,33 @@ impl Render for Redaction {
             );
         }
 
-        let draw_tools = h_flex().gap(tokens.px("space-2")).items_center().children(
-            [
-                ("draw-mask", t("框选遮挡", "Draw mask"), Draw::Mask),
-                ("draw-top", t("裁顶", "Crop top"), Draw::Top),
-                ("draw-bottom", t("裁底", "Crop bottom"), Draw::Bottom),
-            ]
-            .into_iter()
-            .map(|(id, label, mode)| {
-                ui::chip(
-                    id,
-                    label,
-                    active_draw == Some(mode),
-                    busy,
-                    cx,
-                    cx.listener(move |view, _, window, cx| {
-                        view.preview(false, Some(mode), window, cx)
-                    }),
-                )
-            }),
+        let draw_selected = match active_draw {
+            Some(Draw::Mask) => 0,
+            Some(Draw::Top) => 1,
+            Some(Draw::Bottom) => 2,
+            None => usize::MAX,
+        };
+        let draw_entity = entity.clone();
+        let draw_tools = ui::segmented(
+            "redact-draw-mode",
+            &[
+                t("框选遮挡", "Draw mask"),
+                t("裁顶", "Crop top"),
+                t("裁底", "Crop bottom"),
+            ],
+            draw_selected,
+            busy,
+            cx,
+            move |idx, window, cx| {
+                let mode = match idx {
+                    0 => Draw::Mask,
+                    1 => Draw::Top,
+                    _ => Draw::Bottom,
+                };
+                draw_entity.update(cx, |view, cx| {
+                    view.preview(false, Some(mode), window, cx);
+                });
+            },
         );
 
         let mut toolbar_right = h_flex()
@@ -974,23 +978,11 @@ impl Render for Redaction {
                 .w_full()
                 .items_center()
                 .justify_center()
-                .gap(tokens.px("space-3"))
-                .rounded(tokens.px("radius-lg"))
+                .rounded(tokens.px("radius-md"))
                 .bg(tokens.color("surface"))
                 .border_1()
                 .border_color(cx.theme().border)
                 .p(tokens.px("space-6"))
-                .child(
-                    Icon::new(IconName::EyeOff)
-                        .size(px(28.))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    div()
-                        .text_size(tokens.px("text-lg"))
-                        .font_semibold()
-                        .child(t("实时画面预览", "Live picture preview")),
-                )
                 .child(
                     div()
                         .max_w(px(360.))
@@ -998,22 +990,9 @@ impl Render for Redaction {
                         .text_size(tokens.px("text-sm"))
                         .text_color(cx.theme().muted_foreground)
                         .child(t(
-                            "选择一张样片照片或视频，即可在右侧预览当前规则，或直接框选遮挡与裁切边界。",
-                            "Pick a sample photo or video to preview the current rule, or draw a mask / crop boundary directly.",
+                            "在上方选择一张样片照片或视频，即可预览当前规则，或直接在画面上框选遮挡与裁切边界。",
+                            "Choose a sample photo or video above to preview the current rule, or draw a mask or crop boundary directly.",
                         )),
-                )
-                .child(
-                    Button::new("redact-preview-empty")
-                        .outline()
-                        .disabled(self.stop.is_some())
-                        .label(if self.preview_stop.is_some() {
-                            t("正在生成预览…", "Preparing preview…")
-                        } else {
-                            t("选择样片预览…", "Choose sample…")
-                        })
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.preview(true, None, window, cx)),
-                        ),
                 )
         };
 

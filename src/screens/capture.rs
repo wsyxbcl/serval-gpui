@@ -10,10 +10,9 @@ use crate::output;
 use crate::repair::TableCheck;
 use crate::table::{DEFAULT_EXCLUDED, Record, TagTable, detect_level};
 use crate::theme::TokensExt;
+use crate::ui;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -555,45 +554,37 @@ impl Render for CaptureForm {
                 f.child(help_line(t("间隔超过一周，异常值。", "Over a week: an unusual value."), Tone::Quiet, cx))
             });
 
-        let measure = field(t("间隔从哪条记录算起", "Measure the interval from"), cx).children(
-            [
-                (
-                    false,
-                    t("上一条记录", "The previous record"),
-                    t(
-                        "每条记录都重新计时（默认）",
-                        "Every record restarts the clock (default)",
-                    ),
-                ),
-                (
-                    true,
-                    t("上一条独立记录", "The previous independent record"),
-                    t(
-                        "只在已计为独立的记录处重新计时",
-                        "Only records already counted as independent restart it",
-                    ),
-                ),
-            ]
-            .into_iter()
-            .map(|(value, label, help)| {
-                v_flex()
-                    .gap(px(2.))
-                    .child(
-                        Radio::new(if value {
-                            "from-independent"
-                        } else {
-                            "from-record"
-                        })
-                        .label(label)
-                        .checked(self.from_last_independent == value)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.from_last_independent = value;
+        let measure_help = if self.from_last_independent {
+            t(
+                "只在已计为独立的记录处重新计时。",
+                "Only records already counted as independent restart the clock.",
+            )
+        } else {
+            t(
+                "每条记录都重新计时（默认）。",
+                "Every record restarts the clock (default).",
+            )
+        };
+        let measure = field(t("间隔从哪条记录算起", "Measure the interval from"), cx)
+            .child(h_flex().child(segmented(
+                "capture-measure",
+                &[
+                    t("上一条记录", "Previous record"),
+                    t("上一条独立记录", "Previous independent"),
+                ],
+                usize::from(self.from_last_independent),
+                cx,
+                {
+                    let this = cx.entity().downgrade();
+                    move |index, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.from_last_independent = index == 1;
                             cx.notify();
-                        })),
-                    )
-                    .child(div().pl(px(24.)).child(help_line(help, Tone::Quiet, cx)))
-            }),
-        );
+                        });
+                    }
+                },
+            )))
+            .child(help_line(measure_help, Tone::Quiet, cx));
 
         let by = field(t("分析对象", "Analyse by"), cx).child(h_flex().child(segmented(
             "capture-by",
@@ -613,45 +604,51 @@ impl Render for CaptureForm {
 
         let excluded = DEFAULT_EXCLUDED.join(t("、", ", "));
         let options = field(t("其他选项", "Other options"), cx)
-            .child(
-                Checkbox::new("event")
-                    .label(t("生成事件编号", "Add event IDs"))
-                    .checked(self.event)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.event = *checked;
-                        cx.notify();
-                    })),
-            )
+            .child(ui::checkbox(
+                "event",
+                t("生成事件编号", "Add event IDs"),
+                self.event,
+                false,
+                cx,
+                cx.listener(|this, _, _, cx| {
+                    this.event = !this.event;
+                    cx.notify();
+                }),
+            ))
             .child(
                 v_flex()
-                    .gap(px(2.))
-                    .child(
-                        Checkbox::new("exclude")
-                            .label(t("排除默认标签", "Leave out the default tags"))
-                            .checked(self.exclude)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.exclude = *checked;
-                                this.refresh(cx);
-                            })),
-                    )
-                    .child(div().pl(px(24.)).child(help_line(
+                    .gap(px(0.))
+                    .child(ui::checkbox(
+                        "exclude",
+                        t("排除默认标签", "Leave out the default tags"),
+                        self.exclude,
+                        false,
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            this.exclude = !this.exclude;
+                            this.refresh(cx);
+                        }),
+                    ))
+                    .child(div().pl(px(22.)).child(help_line(
                         format!("{excluded} {}", t("不计入分析", "are not counted")),
                         Tone::Quiet,
                         cx,
                     ))),
             )
-            .child(
-                Checkbox::new("camtrap-dp")
-                    .label(t(
-                        "输入是 Camtrap DP 的观测表",
-                        "The input is a Camtrap DP observations table",
-                    ))
-                    .checked(self.camtrap_dp)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.camtrap_dp = *checked;
-                        this.refresh(cx);
-                    })),
-            );
+            .child(ui::checkbox(
+                "camtrap-dp",
+                t(
+                    "输入是 Camtrap DP 的观测表",
+                    "The input is a Camtrap DP observations table",
+                ),
+                self.camtrap_dp,
+                false,
+                cx,
+                cx.listener(|this, _, _, cx| {
+                    this.camtrap_dp = !this.camtrap_dp;
+                    this.refresh(cx);
+                }),
+            ));
 
         let rule_card = card(cx)
             .child(gap_field)

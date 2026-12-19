@@ -237,8 +237,11 @@ pub fn level_picker<V: 'static>(
         row = row.child(if level == 0 || level == last {
             chip.text_color(cx.theme().muted_foreground)
         } else if selected == Some(level) {
-            chip.bg(tokens.color("primary"))
-                .text_color(tokens.color("primary-foreground"))
+            chip.bg(tokens.color("segmented-active-bg"))
+                .border_1()
+                .border_color(tokens.color("accent"))
+                .text_color(tokens.color("segmented-active-fg"))
+                .font_semibold()
         } else {
             let on_select = on_select.clone();
             chip.bg(tokens.color("surface"))

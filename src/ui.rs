@@ -1,53 +1,57 @@
-//! Unified Waxbill UI primitives (Token → Primitive → Screen).
+//! Unified Waxbill UI primitive layer.
 //!
-//! Every screen builds on this module rather than styling raw GPUI widgets ad hoc:
-//! - [`PageLayout`] enforces the two window layout archetypes (`CenteredForm` vs `SplitWorkspace`).
-//! - [`section`] provides the lightweight F2 hairline-separated surface rhythm across all forms.
-//! - [`segmented`] renders evenly distributed, recessed exclusive-choice controls.
-//! - [`chip`] renders multi-select filter toggles without borrowing primary-button fills.
-//! - [`shortcut_kbd`] renders legible inline shortcut keycaps on both primary and outline buttons.
-//! - [`progress_bar`], [`path_display`] and [`external_link_button`] keep secondary tools visually consistent.
+//! All screens compose these semantic primitives instead of hand-styling surfaces,
+//! segmented switches, checkboxes, or inline selectors:
+//! - [`PageLayout`] classifies each screen as either a centered single-column form or a split workspace.
+//! - [`centered_stage`] constrains standard forms to `--content-max-w` (`920px`) centered in the window.
+//! - [`section`] renders lightweight F2 top-hairline sections instead of nested white cards.
+//! - [`segmented`] renders crisp flat 34px bordered exclusive-choice bars (no recessed trough or underline).
+//! - [`checkbox`] renders 34px vertically aligned native checkboxes using the Waxbill brand red accent.
+//! - [`path_display`], [`progress_bar`], and [`external_link_button`] unify read-only path fields and rows.
 
 use crate::theme::TokensExt;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// The two layout archetypes supported by the Waxbill shell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Page layout archetype dispatched by the shell (`app.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PageLayout {
-    /// Horizontally centered single-column form (`--content-max-w`), aligned with the bottom run bar.
+    /// Standard single-column form / list centered to `--content-max-w` (`920px`),
+    /// aligned with the bottom run bar.
     CenteredForm,
-    /// Full-bleed split canvas (left control rail + right live preview) for visual-preview screens.
+    /// Full-bleed split workspace reserved for screens with a live visual canvas
+    /// (currently Media Redaction).
     SplitWorkspace,
 }
 
-/// Wrap a centered-form screen body so content is symmetrically centered on wide displays.
+/// Center a standard screen to `--content-max-w` (`920px`) with balanced horizontal padding.
 pub fn centered_stage(content: impl IntoElement, cx: &App) -> Div {
     let tokens = cx.tokens();
-    div()
+    v_flex()
         .w_full()
         .max_w(tokens.px("content-max-w"))
         .mx_auto()
         .px(tokens.px("space-6"))
         .py(tokens.px("space-5"))
+        .gap(tokens.px("space-5"))
         .child(content)
 }
 
-/// A lightweight F2 form section: a crisp top hairline divider and breathing room,
-/// replacing nested white cards on warm paper while keeping a single global choke point.
+/// Lightweight F2 section separated by a crisp top hairline rule.
 pub fn section(cx: &App) -> Div {
     let tokens = cx.tokens();
     v_flex()
-        .gap(tokens.px("space-3"))
+        .w_full()
         .pt(tokens.px("space-4"))
         .border_t_1()
         .border_color(cx.theme().border)
+        .gap(tokens.px("space-3"))
 }
 
-/// An evenly distributed recessed segmented control for short exclusive choices (≤ 4 options).
+/// A crisp 34px flat bordered segmented control for short exclusive choices (2–4 options).
+/// Uses a quiet tinted fill for the active segment without heavy troughs or bottom underlines.
 pub fn segmented(
     id: &'static str,
     options: &[&'static str],
@@ -57,20 +61,23 @@ pub fn segmented(
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
     let tokens = cx.tokens();
-    let track = tokens.color("segmented-track");
-    let active_bg = tokens.color("segmented-active");
-    let active_border = tokens.color("border");
+    let active_bg = tokens.color("segmented-active-bg");
+    let active_fg = tokens.color("segmented-active-fg");
+    let hover_bg = tokens.color("segmented-hover-bg");
     let fg = cx.theme().foreground;
     let muted_fg = cx.theme().muted_foreground;
-    let radius = tokens.px("radius-sm");
+    let divider = cx.theme().border;
     let on_select = std::rc::Rc::new(on_select);
+    let last = options.len().saturating_sub(1);
 
     let mut row = h_flex()
-        .p(px(3.))
-        .gap(px(2.))
-        .rounded(radius)
-        .bg(track)
-        .when(disabled, |r| r.opacity(0.6));
+        .h(tokens.px("field-h"))
+        .rounded(tokens.px("radius-sm"))
+        .border_1()
+        .border_color(tokens.color("input-border"))
+        .bg(tokens.color("surface"))
+        .overflow_hidden()
+        .when(disabled, |r| r.opacity(0.58));
 
     for (index, label) in options.iter().enumerate() {
         let is_selected = index == selected;
@@ -79,28 +86,22 @@ pub fn segmented(
             div()
                 .id((id, index))
                 .flex_1()
+                .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .px(tokens.px("space-3"))
-                .py(px(5.))
-                .rounded(px(5.))
                 .text_size(tokens.px("text-sm"))
                 .whitespace_nowrap()
+                .when(index < last, |item| item.border_r_1().border_color(divider))
                 .when(is_selected, |item| {
-                    item.bg(active_bg)
-                        .border_1()
-                        .border_color(active_border)
-                        .text_color(fg)
-                        .font_semibold()
+                    item.bg(active_bg).text_color(active_fg).font_semibold()
                 })
                 .when(!is_selected, |item| {
-                    item.border_1()
-                        .border_color(transparent_black())
-                        .text_color(muted_fg)
-                        .when(!disabled, |item| {
-                            item.cursor_pointer().hover(move |s| s.text_color(fg))
-                        })
+                    item.text_color(muted_fg).when(!disabled, |item| {
+                        item.cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg).text_color(fg))
+                    })
                 })
                 .when(!disabled && !is_selected, |item| {
                     item.on_click(move |_, window, cx| on_select(index, window, cx))
@@ -111,102 +112,54 @@ pub fn segmented(
     row
 }
 
-/// A pill-shaped multi-select filter chip. Never uses primary-button solid fill so
-/// the screen keeps strictly one primary action button.
-pub fn chip(
+/// A 34px-aligned minimal native checkbox tinted with the Waxbill brand accent.
+/// Aligns cleanly on the same horizontal row as `segmented` and path inputs without extra boxes.
+pub fn checkbox(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    selected: bool,
+    checked: bool,
     disabled: bool,
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let tokens = cx.tokens();
-    let label: SharedString = label.into();
-    let text = if selected {
-        SharedString::from(format!("✓ {label}"))
-    } else {
-        label
-    };
+    let accent = tokens.color("accent");
+    let input_border = tokens.color("input-border");
+    let surface = tokens.color("surface");
     let fg = cx.theme().foreground;
     let muted_fg = cx.theme().muted_foreground;
 
-    div()
-        .id(id)
+    let box_el = div()
+        .size(px(15.))
+        .flex_shrink_0()
+        .rounded(px(3.5))
         .flex()
         .items_center()
-        .px(tokens.px("space-3"))
-        .py(px(4.))
-        .rounded_full()
+        .justify_center()
         .border_1()
+        .when(checked, |b| {
+            b.bg(accent)
+                .border_color(accent)
+                .child(Icon::new(IconName::Check).size(px(10.)).text_color(rgb(0xffffff)))
+        })
+        .when(!checked, |b| b.bg(surface).border_color(input_border));
+
+    h_flex()
+        .id(id)
+        .h(tokens.px("field-h"))
+        .items_center()
+        .gap(px(7.))
         .text_size(tokens.px("text-sm"))
+        .text_color(if checked { fg } else { muted_fg })
         .whitespace_nowrap()
-        .when(selected, |c| {
-            c.bg(tokens.color("chip-active-bg"))
-                .border_color(tokens.color("chip-active-border"))
-                .text_color(tokens.color("chip-active-fg"))
-                .font_medium()
+        .when(disabled, |row| row.opacity(0.55))
+        .when(!disabled, |row| {
+            row.cursor_pointer()
+                .hover(move |s| s.text_color(fg))
+                .on_click(on_click)
         })
-        .when(!selected, |c| {
-            c.bg(tokens.color("surface"))
-                .border_color(tokens.color("input-border"))
-                .text_color(muted_fg)
-                .when(!disabled, |c| {
-                    c.cursor_pointer()
-                        .hover(move |s| s.border_color(muted_fg).text_color(fg))
-                })
-        })
-        .when(disabled, |c| c.opacity(0.55))
-        .when(!disabled, |c| c.cursor_pointer().on_click(on_click))
-        .child(text)
-}
-
-/// An inline keyboard shortcut badge tailored for primary or outline action buttons.
-pub fn shortcut_kbd(shortcut: &str, on_primary: bool, cx: &App) -> Div {
-    let tokens = cx.tokens();
-    let label = format_shortcut(shortcut);
-    div()
-        .ml(tokens.px("space-2"))
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(px(4.))
-        .border_1()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_size(px(11.))
-        .when(on_primary, |badge| {
-            badge
-                .bg(tokens.color("kbd-on-primary-bg"))
-                .border_color(tokens.color("kbd-on-primary-border"))
-                .text_color(tokens.color("kbd-on-primary-fg"))
-        })
-        .when(!on_primary, |badge| {
-            badge
-                .bg(cx.theme().muted)
-                .border_color(cx.theme().border)
-                .text_color(cx.theme().muted_foreground)
-        })
-        .child(label)
-}
-
-/// Human-readable platform shortcut string for GPUI keystrokes like `"secondary-enter"`.
-pub fn format_shortcut(shortcut: &str) -> String {
-    match shortcut {
-        "secondary-enter" => {
-            if cfg!(target_os = "macos") {
-                "⌘⏎".into()
-            } else {
-                "Ctrl+Enter".into()
-            }
-        }
-        "secondary-." => {
-            if cfg!(target_os = "macos") {
-                "⌘.".into()
-            } else {
-                "Ctrl+.".into()
-            }
-        }
-        other => other.to_string(),
-    }
+        .child(box_el)
+        .child(label.into())
 }
 
 /// A read-only path field box matching `output_field` height, border and mono typography.
@@ -229,20 +182,23 @@ pub fn path_display(
         .border_1()
         .border_color(tokens.color("input-border"))
         .rounded(tokens.px("radius-sm"))
-        .justify_between()
         .child(
             div()
+                .flex_1()
                 .min_w_0()
                 .truncate()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(tokens.px("text-sm"))
-                .when(is_empty, |d| d.text_color(muted))
+                .text_color(if is_empty { muted } else { cx.theme().foreground })
                 .child(value.unwrap_or_else(|| placeholder.to_string())),
         )
         .when_some(badge, |row, tag| {
             row.child(
                 div()
-                    .flex_shrink_0()
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(cx.theme().muted)
                     .text_size(tokens.px("text-xs"))
                     .text_color(muted)
                     .child(tag),
@@ -250,18 +206,18 @@ pub fn path_display(
         })
 }
 
-/// A sleek horizontal progress bar (0.0..=1.0), turning `--success` when complete.
+/// A clean rounded progress bar track + fill for folder/task completion rows.
 pub fn progress_bar(fraction: f32, complete: bool, cx: &App) -> Div {
     let tokens = cx.tokens();
     let clamped = fraction.clamp(0.0, 1.0);
     let fill_color = if complete {
         tokens.color("success")
     } else {
-        tokens.color("primary")
+        tokens.color("progress-bar")
     };
     div()
-        .w_full()
         .h(px(6.))
+        .w_full()
         .rounded_full()
         .overflow_hidden()
         .bg(tokens.color("progress-track"))
@@ -274,7 +230,7 @@ pub fn progress_bar(fraction: f32, complete: bool, cx: &App) -> Div {
         )
 }
 
-/// A clearly afforded secondary button with an external-link icon (e.g. "Open in Caracal").
+/// An external-action outline button with an external-link icon (e.g. "Open in Caracal").
 pub fn external_link_button(
     id: impl Into<ElementId>,
     label: &'static str,
@@ -285,7 +241,7 @@ pub fn external_link_button(
         .outline()
         .small()
         .disabled(disabled)
+        .icon(IconName::ExternalLink)
         .label(label)
-        .icon(Icon::new(IconName::ExternalLink))
         .on_click(on_click)
 }

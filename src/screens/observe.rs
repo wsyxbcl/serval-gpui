@@ -8,8 +8,8 @@ use super::form::{
 use crate::i18n::{count, t};
 use crate::output;
 use crate::theme::TokensExt;
+use crate::ui;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -423,36 +423,42 @@ impl Render for ObserveForm {
                     .child(
                         field(t("包含内容", "Include"), cx).child(
                             h_flex()
-                                .pt(px(5.))
-                                .gap(tokens.px("space-5"))
-                                .child(
-                                    Checkbox::new("images")
-                                        .label(t("图片", "Images"))
-                                        .checked(self.images)
-                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                            this.images = *checked;
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Checkbox::new("videos")
-                                        .label(t("视频", "Videos"))
-                                        .checked(self.videos)
-                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                            this.videos = *checked;
-                                            cx.notify();
-                                        })),
-                                )
+                                .flex_wrap()
+                                .gap(px(18.))
+                                .child(ui::checkbox(
+                                    "images",
+                                    t("图片", "Images"),
+                                    self.images,
+                                    false,
+                                    cx,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.images = !this.images;
+                                        cx.notify();
+                                    }),
+                                ))
+                                .child(ui::checkbox(
+                                    "videos",
+                                    t("视频", "Videos"),
+                                    self.videos,
+                                    false,
+                                    cx,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.videos = !this.videos;
+                                        cx.notify();
+                                    }),
+                                ))
                                 .when(self.supports_gps, |row| {
-                                    row.child(
-                                        Checkbox::new("observe-gps")
-                                            .label(t("读取 GPS 坐标", "Read GPS coordinates"))
-                                            .checked(self.gps)
-                                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                                this.gps = *checked;
-                                                cx.notify();
-                                            })),
-                                    )
+                                    row.child(ui::checkbox(
+                                        "observe-gps",
+                                        t("GPS 坐标", "GPS coordinates"),
+                                        self.gps,
+                                        false,
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.gps = !this.gps;
+                                            cx.notify();
+                                        }),
+                                    ))
                                 }),
                         ),
                     ),
@@ -485,15 +491,17 @@ impl Render for ObserveForm {
                 card.child(
                     v_flex()
                         .gap(tokens.px("space-1"))
-                        .child(
-                            Checkbox::new("debug")
-                                .label(t("生成 debug 表格（raw.csv）", "Write the debug table (raw.csv)"))
-                                .checked(self.debug)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.debug = *checked;
-                                    cx.notify();
-                                })),
-                        )
+                        .child(ui::checkbox(
+                            "debug",
+                            t("生成 debug 表格（raw.csv）", "Write the debug table (raw.csv)"),
+                            self.debug,
+                            false,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.debug = !this.debug;
+                                cx.notify();
+                            }),
+                        ))
                         .child(help_line(
                             t(
                                 "包含位点和文件修改时间，可用于修正时间（xmp update --datetime）。",

@@ -8,8 +8,8 @@ use crate::i18n::{Language, count, language, t};
 use crate::repair::TableCheck;
 use crate::table::Csv;
 use crate::theme::TokensExt;
+use crate::ui;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -748,28 +748,37 @@ impl UpdateForm {
         let tokens = cx.tokens().clone();
         let muted = cx.theme().muted_foreground;
         let fields = h_flex()
-            .gap(tokens.px("space-5"))
+            .flex_wrap()
+            .gap(px(18.))
             .children(FIELDS.iter().enumerate().map(|(i, (_, zh, en))| {
-                Checkbox::new(("write-field", i))
-                    .label(t(zh, en))
-                    .checked(self.fields[i])
-                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                        this.fields[i] = *on;
+                ui::checkbox(
+                    ("write-field", i),
+                    t(zh, en),
+                    self.fields[i],
+                    false,
+                    cx,
+                    cx.listener(move |this, _, _, cx| {
+                        this.fields[i] = !this.fields[i];
                         this.recheck(cx);
                         cx.notify();
-                    }))
+                    }),
+                )
             }));
-        let create = Checkbox::new("create-missing")
-            .label(t(
+        let create = ui::checkbox(
+            "create-missing",
+            t(
                 "没有 XMP 的媒体文件，从媒体文件创建",
                 "Create missing XMP files from the media files",
-            ))
-            .checked(self.create_missing)
-            .on_click(cx.listener(|this, on: &bool, _, cx| {
-                this.create_missing = *on;
+            ),
+            self.create_missing,
+            false,
+            cx,
+            cx.listener(|this, _, _, cx| {
+                this.create_missing = !this.create_missing;
                 this.recheck(cx);
                 cx.notify();
-            }));
+            }),
+        );
         let number = |summary: &serde_json::Map<String, serde_json::Value>, key: &str| {
             summary.get(key).and_then(|v| v.as_u64()).unwrap_or(0) as usize
         };

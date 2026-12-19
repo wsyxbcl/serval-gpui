@@ -236,14 +236,9 @@ mod tests {
     fn every_theme_key_has_a_colour_in_both_appearances() {
         const EXTRA_COLOR_TOKENS: &[&str] = &[
             "preview-canvas",
-            "segmented-track",
-            "segmented-active",
-            "chip-active-bg",
-            "chip-active-border",
-            "chip-active-fg",
-            "kbd-on-primary-bg",
-            "kbd-on-primary-border",
-            "kbd-on-primary-fg",
+            "segmented-active-bg",
+            "segmented-active-fg",
+            "segmented-hover-bg",
             "progress-track",
             "progress-bar",
             "success-soft",

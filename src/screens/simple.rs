@@ -10,8 +10,8 @@ use super::form::{
 use crate::i18n::{Language, count, language, t};
 use crate::output;
 use crate::theme::TokensExt;
+use crate::ui;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -446,20 +446,23 @@ impl Render for SimpleForm {
                 let key = flag.key;
                 flags = flags.child(
                     v_flex()
-                        .gap(px(2.))
-                        .child(
-                            Checkbox::new(key)
-                                .label(tr(flag.label))
-                                .checked(self.flags[key])
-                                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                    this.flags.insert(key, *checked);
-                                    cx.notify();
-                                })),
-                        )
+                        .gap(px(0.))
+                        .child(ui::checkbox(
+                            key,
+                            tr(flag.label),
+                            self.flags[key],
+                            false,
+                            cx,
+                            cx.listener(move |this, _, _, cx| {
+                                let next = !this.flags[key];
+                                this.flags.insert(key, next);
+                                cx.notify();
+                            }),
+                        ))
                         .when_some(flag.help, |row, help| {
                             row.child(
                                 div()
-                                    .pl(px(24.))
+                                    .pl(px(22.))
                                     .child(help_line(tr(help), Tone::Quiet, cx)),
                             )
                         }),

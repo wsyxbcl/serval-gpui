@@ -7,8 +7,8 @@ use crate::screens::form::{Tone, card, help_line, segmented};
 use crate::serval::ServalStatus;
 use crate::settings::{Appearance, Settings};
 use crate::theme::TokensExt;
+use crate::ui;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -223,23 +223,26 @@ impl Waxbill {
         let caracal = card(cx)
             .gap(tokens.px("space-2"))
             .child(section_title("CARACAL", cx))
-            .child(
-                Checkbox::new("caracal-bridge")
-                    .label(t(
-                        "允许 Caracal 从本机读取所选表格和媒体",
-                        "Let Caracal read the chosen table and its media from this computer",
-                    ))
-                    .checked(crate::caracal::bridge_enabled(cx))
-                    .on_click(cx.listener(|_, on: &bool, _, cx| {
-                        let value = if *on { "1" } else { "0" };
-                        Settings::update(cx, |settings| settings.set_value("caracal_bridge", value));
-                        // Switching off also ends the access already given, not only future links.
-                        if !*on && let Some(bridge) = cx.try_global::<crate::bridge::Bridge>() {
-                            bridge.revoke_all();
-                        }
-                        cx.notify();
-                    })),
-            )
+            .child(ui::checkbox(
+                "caracal-bridge",
+                t(
+                    "允许 Caracal 从本机读取所选表格和媒体",
+                    "Let Caracal read the chosen table and its media from this computer",
+                ),
+                crate::caracal::bridge_enabled(cx),
+                false,
+                cx,
+                cx.listener(|_, _, _, cx| {
+                    let next = !crate::caracal::bridge_enabled(cx);
+                    let value = if next { "1" } else { "0" };
+                    Settings::update(cx, |settings| settings.set_value("caracal_bridge", value));
+                    // Switching off also ends the access already given, not only future links.
+                    if !next && let Some(bridge) = cx.try_global::<crate::bridge::Bridge>() {
+                        bridge.revoke_all();
+                    }
+                    cx.notify();
+                }),
+            ))
             .child(help_line(
                 t(
                     "浏览器首次读取表格和媒体时会询问本地网络权限。写回现有 XMP 前，Waxbill 会显示修改内容，请你确认。",
