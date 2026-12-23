@@ -10,7 +10,6 @@ mod help;
 mod i18n;
 mod id_species;
 mod log;
-mod mascot;
 mod output;
 mod progress;
 mod progress_cache;
