@@ -39,5 +39,4 @@ Tokens: [`boards/tokens.css`](../boards/tokens.css). Proposal [W09](decisions.md
      `progress_bar`, `external_link_button`.
   3. **Screens** (`src/screens/`, `src/progress.rs`, `src/redaction_screen.rs`): compose primitives rather than
      hand-styling colors, spacing, or button variants.
-- `gpui-kit` 0.7 is currently pinned with `=`; migration to `gpui 0.3.0` / `gpui-kit 1.0.0` is tracked separately
-  from visual system iterations.
+- Built on `gpui-kit` 1.1 (official standalone `gpui` 0.3.0).

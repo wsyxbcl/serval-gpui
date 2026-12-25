@@ -206,22 +206,6 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{detect_level, parse_time};
-
-    #[test]
-    fn deployment_level_is_detected_like_serval() {
-        let paths = [
-            "/data/2024_spring/col_a/dep01_col_a/100MEDIA/IMG_0001.JPG",
-            "/data/2024_spring/col_a/dep02_col_a/100MEDIA/IMG_0001.JPG",
-            "/data/2024_spring/col_b/dep03_col_b/100MEDIA/IMG_0001.JPG",
-        ];
-        assert_eq!(detect_level(paths), Some(4));
-        assert_eq!(parse_time("1970-01-02 00:01:05"), Some(86_400 + 65));
-    }
-}
-
 /// A reading error, said plainly when the table is not UTF-8 (the check below the field offers a repaired copy).
 fn read_error(err: csv::Error) -> String {
     match err.kind() {
@@ -276,5 +260,21 @@ impl Csv {
             .and_then(|c| row.get(c))
             .map(String::as_str)
             .unwrap_or("")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{detect_level, parse_time};
+
+    #[test]
+    fn deployment_level_is_detected_like_serval() {
+        let paths = [
+            "/data/2024_spring/col_a/dep01_col_a/100MEDIA/IMG_0001.JPG",
+            "/data/2024_spring/col_a/dep02_col_a/100MEDIA/IMG_0001.JPG",
+            "/data/2024_spring/col_b/dep03_col_b/100MEDIA/IMG_0001.JPG",
+        ];
+        assert_eq!(detect_level(paths), Some(4));
+        assert_eq!(parse_time("1970-01-02 00:01:05"), Some(86_400 + 65));
     }
 }

@@ -121,6 +121,7 @@ fn main() {
             let tokens = theme::Tokens::parse(false);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(
+                    None,
                     match args.size {
                         Some((w, h)) => size(px(w), px(h)),
                         None => size(tokens.px("window-default-w"), tokens.px("window-default-h")),
@@ -143,7 +144,7 @@ fn main() {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| app::Waxbill::new(design_state.as_deref(), launch, window, cx))
             })
-            .expect("the main window opens");
+            .detach_and_log_err(cx);
             cx.activate(true);
         });
 }
