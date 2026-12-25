@@ -11,6 +11,12 @@ repository = "https://github.com/wsyxbcl/serval-gpui"
 name = "waxbill"
 path = "src/main.rs"
 
+[features]
+# Optional development and UI-automation features (all off by default; never enabled in release builds).
+driver = ["gpui-kit/driver"]
+hot-reload = ["gpui-kit/hot-reload"]
+inspector = ["gpui-kit/inspector"]
+
 [dependencies]
 kamadak-exif = "0.6.2"
 roxmltree = "0.21"

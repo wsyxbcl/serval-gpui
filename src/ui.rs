@@ -230,6 +230,7 @@ pub fn segmented(
         row = row.child(
             div()
                 .id((id, index))
+                .test_support()
                 .flex_1()
                 .h_full()
                 .flex()
@@ -258,14 +259,19 @@ pub fn segmented(
 
 /// A 34px-aligned minimal native checkbox tinted with the Waxbill brand accent.
 /// Aligns cleanly on the same horizontal row as `segmented` and path inputs without extra boxes.
-pub fn checkbox(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
+pub fn checkbox<I, L, F>(
+    id: I,
+    label: L,
     checked: bool,
     disabled: bool,
     cx: &App,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+    on_click: F,
+) -> impl IntoElement + use<I, L, F>
+where
+    I: Into<ElementId>,
+    L: Into<SharedString>,
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
     let tokens = cx.tokens();
     let accent = tokens.color("accent");
     let input_border = tokens.color("input-border");
@@ -292,6 +298,7 @@ pub fn checkbox(
 
     h_flex()
         .id(id)
+        .test_support()
         .h(tokens.px("field-h"))
         .items_center()
         .gap(px(7.))
@@ -398,7 +405,19 @@ pub fn external_link_button(
 
 #[cfg(test)]
 mod tests {
-    use super::Viewport;
+    use super::{
+        Viewport, checkbox, field_row, outline_button, path_display, segmented, text_input,
+    };
+    use crate::theme::TokensExt as _;
+    use gpui_kit::base::Root;
+    use gpui_kit::component::input::InputState;
+    use gpui_kit::component::theme::ThemeMode;
+    use gpui_kit::component::v_flex;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, TestAppContext, TestSupportExt as _, Window, div, px, size,
+    };
 
     #[test]
     fn responsive_breakpoints_preserve_preview_canvas_at_min_width() {
@@ -418,5 +437,128 @@ mod tests {
         let wide = Viewport::from_px(1680.0, 212.0, 920.0, 380.0);
         assert!(wide.content_max_w > regular.content_max_w);
         assert!(wide.split_panel_w > regular.split_panel_w);
+    }
+
+    struct ContractHarness {
+        input: Entity<InputState>,
+        selected: usize,
+        checked: bool,
+    }
+
+    impl Render for ContractHarness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let entity = cx.entity().downgrade();
+            let toggle = cx.entity().downgrade();
+            v_flex()
+                .size_full()
+                .p_4()
+                .gap_3()
+                .child(
+                    field_row(cx)
+                        .child(text_input(&self.input, false, cx).id("path-input").flex_1())
+                        .child(outline_button("browse-btn", "选择…", false, cx)),
+                )
+                .child(
+                    field_row(cx)
+                        .child(
+                            div()
+                                .id("path-display")
+                                .test_support()
+                                .flex_1()
+                                .child(path_display(None, "选择或拖入文件夹", None, cx)),
+                        )
+                        .child(segmented(
+                            "source-mode",
+                            &["媒体文件", "XMP sidecar"],
+                            self.selected,
+                            false,
+                            cx,
+                            move |index, _, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.selected = index;
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                        .child(checkbox(
+                            "include-photos",
+                            "图片",
+                            self.checked,
+                            false,
+                            cx,
+                            move |_, _, cx| {
+                                let _ = toggle.update(cx, |this, cx| {
+                                    this.checked = !this.checked;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn controls_enforce_34px_height_and_zero_jitter_selection(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(ThemeMode::Light, cx);
+        });
+        let field_h = cx.update(|cx| cx.tokens().px("field-h"));
+        let mut harness_entity = None;
+        let window = cx.open_window(size(px(860.), px(320.)), |window, cx| {
+            let view = cx.new(|cx| ContractHarness {
+                input: cx.new(|cx| InputState::new(window, cx)),
+                selected: 0,
+                checked: true,
+            });
+            harness_entity = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let harness = harness_entity.expect("harness built");
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+
+            let input = window.find("path-input").bounds();
+            let button = window.find("browse-btn").bounds();
+            let display = window.find("path-display").bounds();
+            let check = window.find("include-photos").bounds();
+            let seg0_before = window.find(("source-mode", 0usize)).bounds();
+            let seg1_before = window.find(("source-mode", 1usize)).bounds();
+
+            assert_eq!(input.size.height, field_h, "text_input must stay 34px");
+            assert_eq!(button.size.height, field_h, "outline_button must stay 34px");
+            assert_eq!(display.size.height, field_h, "path_display must stay 34px");
+            assert_eq!(check.size.height, field_h, "checkbox must stay 34px");
+            assert_eq!(
+                input.top(),
+                button.top(),
+                "input and adjacent outline button must align on the same top edge"
+            );
+            assert_eq!(
+                input.bottom(),
+                button.bottom(),
+                "input and adjacent outline button must align on the same bottom edge"
+            );
+
+            // Switching segmented selection must never change segment widths (no font-weight reflow).
+            window.click(("source-mode", 1usize), cx);
+            let seg0_after = window.find(("source-mode", 0usize)).bounds();
+            let seg1_after = window.find(("source-mode", 1usize)).bounds();
+            assert_eq!(seg0_after.size.width, seg0_before.size.width);
+            assert_eq!(seg1_after.size.width, seg1_before.size.width);
+            assert_eq!(seg0_after.left(), seg0_before.left());
+            assert_eq!(seg1_after.left(), seg1_before.left());
+
+            // Checkbox click toggles owner state cleanly through real hit testing.
+            window.click("include-photos", cx);
+        })
+        .unwrap();
+
+        cx.update(|cx| {
+            let state = harness.read(cx);
+            assert_eq!(state.selected, 1);
+            assert!(!state.checked);
+        });
     }
 }

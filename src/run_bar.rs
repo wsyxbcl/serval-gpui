@@ -5,6 +5,7 @@
 use crate::i18n::t;
 use crate::theme::TokensExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, IconName, StyledExt, h_flex, v_flex,
@@ -63,6 +64,27 @@ fn shortcut_hint(button: &str, shortcut: &str) -> String {
     }
 }
 
+fn join_status(title: &str, detail: &str) -> String {
+    if detail.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} · {detail}")
+    }
+}
+
+/// Text and urgency for the run bar's accessibility live region.
+///
+/// Idle hints stay silent on page navigation; running announces only the title once so per-file
+/// progress ticks do not spam assistive tech; failures announce assertively.
+fn live_announcement(bar: &Bar) -> (String, bool) {
+    match bar.tone {
+        Tone::Idle => (String::new(), false),
+        Tone::Running => (bar.title.clone(), false),
+        Tone::Success | Tone::Warning => (join_status(&bar.title, &bar.detail), false),
+        Tone::Danger => (join_status(&bar.title, &bar.detail), true),
+    }
+}
+
 pub fn run_bar<F, G, H>(
     bar: Bar,
     max_width: Option<Pixels>,
@@ -99,11 +121,34 @@ where
         bar.title.clone()
     };
 
+    let (live_text, live_assertive) = live_announcement(&bar);
+    let mut run_status = LiveRegion::new("run-status", live_text)
+        .absolute()
+        .size_0()
+        .overflow_hidden();
+    if live_assertive {
+        run_status = run_status.assertive();
+    }
+    let copy_status = LiveRegion::new(
+        "copy-status",
+        if bar.copied {
+            t("已复制命令", "Command copied")
+        } else {
+            ""
+        },
+    )
+    .absolute()
+    .size_0()
+    .overflow_hidden();
+
     v_flex()
+        .relative()
         .flex_shrink_0()
         .bg(tokens.color("surface"))
         .border_t_1()
         .border_color(cx.theme().border)
+        .child(run_status)
+        .child(copy_status)
         .when_some(bar.progress, |column, fraction| {
             column.child(
                 Progress::new("run-progress")
@@ -204,4 +249,48 @@ where
                         ),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bar, Tone, live_announcement};
+
+    fn sample_bar(tone: Tone, title: &str, detail: &str) -> Bar {
+        Bar {
+            tone,
+            title: title.into(),
+            detail: detail.into(),
+            progress: None,
+            command: String::new(),
+            copied: false,
+            button: "运行",
+            shortcut: "secondary-enter",
+            enabled: true,
+            secondary: None,
+        }
+    }
+
+    #[test]
+    fn live_region_policy_avoids_tick_spam_and_escalates_failures() {
+        assert_eq!(
+            live_announcement(&sample_bar(Tone::Idle, "就绪", "选择文件夹")),
+            (String::new(), false)
+        );
+        assert_eq!(
+            live_announcement(&sample_bar(Tone::Running, "正在运行", "12 / 300")),
+            ("正在运行".to_string(), false)
+        );
+        assert_eq!(
+            live_announcement(&sample_bar(Tone::Success, "完成", "已读取 300 个文件")),
+            ("完成 · 已读取 300 个文件".to_string(), false)
+        );
+        assert_eq!(
+            live_announcement(&sample_bar(Tone::Warning, "完成，有 2 条警告", "")),
+            ("完成，有 2 条警告".to_string(), false)
+        );
+        assert_eq!(
+            live_announcement(&sample_bar(Tone::Danger, "失败", "找不到目录")),
+            ("失败 · 找不到目录".to_string(), true)
+        );
+    }
 }
