@@ -18,7 +18,7 @@ Bootstrap prompt:
 
 The current direction (see `Design/spec/decisions.md`):
 - a light front end for Serval: forms in, files out; it does not reimplement Serval
-- GPUI through `gpui-kit` (pinned exactly), with gpui-component's widgets
+- GPUI through `gpui-kit` 1.x (official standalone `gpui 0.3`, SemVer-locked via `Cargo.lock`), with gpui-component's widgets
 - Serval runs as a plain process with every answer as a flag and `--progress json` events (W03); no PTY
 - show the exact command being run; Serval's ordinary output goes to the run log
 

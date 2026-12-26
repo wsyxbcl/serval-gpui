@@ -35,10 +35,14 @@ use std::time::Duration;
 actions!(waxbill, [RunCommand, StopCommand, OpenSettings, ToggleHelp]);
 
 pub fn bind_keys(cx: &mut App) {
+    // GPUI 0.3 resolves the secondary modifier only with a host OS.
+    let shortcut = |keys: &str, action: Box<dyn Action>| {
+        KeyBinding::load(keys, action, None, false, None, cx).expect("valid Waxbill shortcut")
+    };
     cx.bind_keys([
-        KeyBinding::new("secondary-enter", RunCommand, None),
-        KeyBinding::new("secondary-.", StopCommand, None),
-        KeyBinding::new("secondary-,", OpenSettings, None),
+        shortcut("secondary-enter", Box::new(RunCommand)),
+        shortcut("secondary-.", Box::new(StopCommand)),
+        shortcut("secondary-,", Box::new(OpenSettings)),
         KeyBinding::new("f1", ToggleHelp, None),
     ]);
 }
@@ -1436,5 +1440,13 @@ mod tests {
             &[],
         );
         assert_eq!(again.join(" "), "align /json --on-existing replace");
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    #[gpui_kit::test]
+    fn register_application_shortcuts(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(super::bind_keys);
     }
 }
