@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [x] Set the Waxbill version to 2.1.0-rc.5 after the GPUI upgrade and deployment preview fixes. Packaging is deferred.
+
 - [x] Harden batch naming, preview cancellation, JPEG metadata and MP4 export for 2.1.0-rc.3.
 - [ ] Verify MP4 preview, export and cancellation on Windows with local FFmpeg tools.
 
