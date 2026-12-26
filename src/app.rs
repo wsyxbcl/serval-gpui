@@ -58,6 +58,7 @@ pub const DESIGN_STATES: &[&str] = &[
     "settings-ready",
     "settings-unsupported",
     "capture-ready",
+    "xmp-init",
     "volunteer-progress",
     "media-redaction",
     "caracal-writeback",
@@ -225,6 +226,16 @@ impl Waxbill {
             version: version.into(),
         };
         match design_state {
+            Some("xmp-init") => {
+                app.screen = ScreenId::XmpInit;
+                app.serval = example_serval("0.8.3", "serval");
+                let path = launch
+                    .open
+                    .unwrap_or_else(|| PathBuf::from("/data/2024_spring"));
+                app.simple[&ScreenId::XmpInit].update(cx, |form, cx| {
+                    form.set_path("dir", path.to_string_lossy().into_owned(), window, cx);
+                });
+            }
             Some("caracal-writeback") => {
                 app.screen = ScreenId::XmpUpdate;
                 app.handoff = Some(crate::writeback_screen::Page::example());
@@ -358,7 +369,7 @@ impl Waxbill {
 
     fn detect_serval(&mut self, program: Option<PathBuf>, run: bool, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let (status, event_extract, list_input, gps, writeback) = cx
+            let (status, event_extract, list_input, gps, incremental_init, writeback) = cx
                 .background_executor()
                 .spawn(async move {
                     let status = serval::find(program);
@@ -378,12 +389,14 @@ impl Waxbill {
                     let has = |help: &str, flag: &str| help.split_whitespace().any(|s| s == flag);
                     let events = has(&help(&["extract", "--help"]), "--unit");
                     let observe = help(&["observe", "--help"]);
+                    let init = help(&["xmp", "init", "--help"]);
                     let set = help(&["xmp", "set", "--help"]);
                     (
                         status,
                         events,
                         has(&observe, "--files-from"),
                         has(&observe, "--gps"),
+                        has(&init, "--info"),
                         has(&set, "--backup") && has(&set, "--progress"),
                     )
                 })
@@ -394,6 +407,10 @@ impl Waxbill {
                     writeback,
                 });
                 crate::log::line(format!("Serval: {status:?}"));
+                this.simple[&ScreenId::XmpInit].update(cx, |form, cx| {
+                    form.supports_incremental_init = incremental_init;
+                    cx.notify();
+                });
                 this.extract.update(cx, |form, cx| {
                     form.supports_events = event_extract;
                     cx.notify();

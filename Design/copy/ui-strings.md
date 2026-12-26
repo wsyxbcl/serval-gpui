@@ -367,50 +367,53 @@ example data.
 | --- | --- | --- |
 | 选择 | choose  | `screens/simple.rs:110` |
 | 不存在 |  does not exist | `screens/simple.rs:115` |
-| 选择或拖入一个文件夹 | Choose or drop a folder | `screens/simple.rs:147` |
-| 选择或拖入一个文件 | Choose or drop a file | `screens/simple.rs:148` |
-| 找不到这个位置 | This location does not exist | `screens/simple.rs:335` |
-| （可选） |  (optional) | `screens/simple.rs:372` |
-| 选择… | Choose… | `screens/simple.rs:389` |
-| 选项 | Options | `screens/simple.rs:467` |
-| 为媒体文件建立 XMP sidecar（已有的不改动），生成信息表单（用于数据检查）。 | Creates XMP sidecars for media files (existing ones are kept) and a table for checking the data. | `screens/simple.rs:543` |
-| 媒体文件夹 | Media folder | `screens/simple.rs:549` |
-| 把项目中的布设文件夹统一改名为「布设_<collection>」（小写），与布设表中的 deploymentID 一致。 | Renames the deployment folders in a project to <deployment>_<collection> in lower case, matching deploymentID in the deployments table. | `screens/simple.rs:582` |
-| 项目文件夹 | Project folder | `screens/simple.rs:591` |
-| 项目文件夹：其下是各<collection>文件夹，<collection>下是布设文件夹。 | The project folder: a folder per collection, with the deployment folders inside. | `screens/simple.rs:591` |
-| 先预览，不改名 | Preview only, rename nothing | `screens/simple.rs:602` |
-| 在运行日志里列出将要做的改名。 | Lists the renames in the run log. | `screens/simple.rs:603` |
-| 预览改名 | preview the renames | `screens/simple.rs:619` |
-| 将直接改名 | renames the folders | `screens/simple.rs:621` |
-| 有布设表时，把各布设的文件整理到统一的目录；没有时，把文件夹中的文件摊平到一个目录。 | With a deployments table, arranges each deployment's files into one layout; without, flattens a folder into one. | `screens/simple.rs:626` |
-| 项目或文件夹 | Project or folder | `screens/simple.rs:637` |
-| 布设表 | Deployments table | `screens/simple.rs:640` |
-| 提供 deployments.csv 时按布设对齐，否则摊平文件夹。 | With deployments.csv, aligns deployments; without, flattens the folder. | `screens/simple.rs:643` |
-| 文件类型 | File types | `screens/simple.rs:655` |
-| 媒体 | Media | `screens/simple.rs:657` |
-| 图片 | Images | `screens/simple.rs:658` |
-| 视频 | Videos | `screens/simple.rs:659` |
-| 移动而不是复制 | Move instead of copy | `screens/simple.rs:666` |
-| 保留第一层子文件夹（摊平时） | Keep the first subfolder (when flattening) | `screens/simple.rs:672` |
-| 先预览，不复制 | Preview only, copy nothing | `screens/simple.rs:681` |
-| 按原目录结构复制文件夹中的 XMP sidecar，用于备份或交给他人。 | Copies a folder's XMP sidecars, keeping the folder structure, for a backup or to hand over. | `screens/simple.rs:713` |
-| 删除文件夹（含子文件夹）中所有的 XMP sidecar。 | Deletes every XMP sidecar in a folder and its subfolders. | `screens/simple.rs:741` |
-| 文件夹 | Folder | `screens/simple.rs:747` |
-| 确认删除这些 XMP 文件 | Delete these XMP files | `screens/simple.rs:755` |
-| 元数据保存在 XMP 里，删除后无法恢复；可先用「XMP 导出」备份。 | The metadata lives in the XMP files and cannot be recovered; back it up with Export XMP first. | `screens/simple.rs:756` |
-| 这个文件夹里没有 XMP 文件 | there are no XMP files in this folder | `screens/simple.rs:769` |
-| 请先确认删除 | confirm the deletion first | `screens/simple.rs:775` |
-| 把 XMP sidecar 中的标签写入媒体文件，让不读取 XMP 的软件也能看到元数据。 | Writes the tags in the XMP sidecars into the media files, so software that ignores XMP sees the metadata too. | `screens/simple.rs:788` |
-| 同步文件夹中所有的 XMP，或用下面的表格只同步一部分。 | Syncs every XMP in the folder; or use a table below to sync some of them. | `screens/simple.rs:798` |
-| 表格 | Table | `screens/simple.rs:805` |
-| 只同步表格 path 列里的文件。 | Syncs only the files in the table's path column. | `screens/simple.rs:808` |
-| 文件夹和表格只选一个 | choose a folder or a table, not both | `screens/simple.rs:822` |
-| 选择文件夹或表格 | choose a folder or a table | `screens/simple.rs:827` |
-| 找到 {} 张图片、{} 个视频、{} 个 XMP | (format!, written per language) | `screens/simple.rs:343` |
-| 将删除 {} | (format!, written per language) | `screens/simple.rs:778` |
-| {} 个媒体文件 | (fragment) | `screens/simple.rs:534` |
-| {} 个 XMP 文件 | (fragment) | `screens/simple.rs:535` |
-| {} 个媒体文件，已有 {} 个 XMP | (fragment) | `screens/simple.rs:568` |
+| 选择或拖入一个文件夹 | Choose or drop a folder | `screens/simple.rs:150` |
+| 选择或拖入一个文件 | Choose or drop a file | `screens/simple.rs:151` |
+| 找不到这个位置 | This location does not exist | `screens/simple.rs:349` |
+| （可选） |  (optional) | `screens/simple.rs:386` |
+| 选择… | Choose… | `screens/simple.rs:400` |
+| 当前 Serval 总会生成信息表。更新 Serval 后可跳过已有 XMP。 | This Serval always writes a report. Update Serval to skip existing XMP files. | `screens/simple.rs:463` |
+| 选项 | Options | `screens/simple.rs:494` |
+| 为照片和视频补建缺失的 XMP 文件，保留已有文件。 | Create missing XMP sidecars for photos and videos. Existing files stay unchanged. | `screens/simple.rs:565` |
+| 媒体文件夹 | Media folder | `screens/simple.rs:571` |
+| 生成完整信息表 | Generate a full report | `screens/simple.rs:579` |
+| 汇总全部媒体的拍摄时间和 GPS。取消勾选可跳过已有 XMP，不生成表格。 | Include capture times and GPS for all media. Uncheck to skip existing XMP files and omit the report. | `screens/simple.rs:580` |
+| 把项目中的布设文件夹统一改名为「布设_<collection>」（小写），与布设表中的 deploymentID 一致。 | Renames the deployment folders in a project to <deployment>_<collection> in lower case, matching deploymentID in the deployments table. | `screens/simple.rs:617` |
+| 项目文件夹 | Project folder | `screens/simple.rs:623` |
+| 项目文件夹：其下是各<collection>文件夹，<collection>下是布设文件夹。 | The project folder: a folder per collection, with the deployment folders inside. | `screens/simple.rs:626` |
+| 先预览，不改名 | Preview only, rename nothing | `screens/simple.rs:634` |
+| 在运行日志里列出将要做的改名。 | Lists the renames in the run log. | `screens/simple.rs:635` |
+| 预览改名 | preview the renames | `screens/simple.rs:650` |
+| 将直接改名 | renames the folders | `screens/simple.rs:652` |
+| 有布设表时，把各布设的文件整理到统一的目录；没有时，把文件夹中的文件摊平到一个目录。 | With a deployments table, arranges each deployment's files into one layout; without, flattens a folder into one. | `screens/simple.rs:661` |
+| 项目或文件夹 | Project or folder | `screens/simple.rs:668` |
+| 布设表 | Deployments table | `screens/simple.rs:675` |
+| 提供 deployments.csv 时按布设对齐，否则摊平文件夹。 | With deployments.csv, aligns deployments; without, flattens the folder. | `screens/simple.rs:678` |
+| 文件类型 | File types | `screens/simple.rs:686` |
+| 媒体 | Media | `screens/simple.rs:688` |
+| 图片 | Images | `screens/simple.rs:689` |
+| 视频 | Videos | `screens/simple.rs:690` |
+| 移动而不是复制 | Move instead of copy | `screens/simple.rs:697` |
+| 保留第一层子文件夹（摊平时） | Keep the first subfolder (when flattening) | `screens/simple.rs:703` |
+| 先预览，不复制 | Preview only, copy nothing | `screens/simple.rs:712` |
+| 按原目录结构复制文件夹中的 XMP sidecar，用于备份或交给他人。 | Copies a folder's XMP sidecars, keeping the folder structure, for a backup or to hand over. | `screens/simple.rs:743` |
+| 删除文件夹（含子文件夹）中所有的 XMP sidecar。 | Deletes every XMP sidecar in a folder and its subfolders. | `screens/simple.rs:770` |
+| 文件夹 | Folder | `screens/simple.rs:776` |
+| 确认删除这些 XMP 文件 | Delete these XMP files | `screens/simple.rs:784` |
+| 元数据保存在 XMP 里，删除后无法恢复；可先用「XMP 导出」备份。 | The metadata lives in the XMP files and cannot be recovered; back it up with Export XMP first. | `screens/simple.rs:785` |
+| 这个文件夹里没有 XMP 文件 | there are no XMP files in this folder | `screens/simple.rs:797` |
+| 请先确认删除 | confirm the deletion first | `screens/simple.rs:803` |
+| 把 XMP sidecar 中的标签写入媒体文件，让不读取 XMP 的软件也能看到元数据。 | Writes the tags in the XMP sidecars into the media files, so software that ignores XMP sees the metadata too. | `screens/simple.rs:816` |
+| 同步文件夹中所有的 XMP，或用下面的表格只同步一部分。 | Syncs every XMP in the folder; or use a table below to sync some of them. | `screens/simple.rs:826` |
+| 表格 | Table | `screens/simple.rs:833` |
+| 只同步表格 path 列里的文件。 | Syncs only the files in the table's path column. | `screens/simple.rs:836` |
+| 文件夹和表格只选一个 | choose a folder or a table, not both | `screens/simple.rs:849` |
+| 选择文件夹或表格 | choose a folder or a table | `screens/simple.rs:854` |
+| 找到 {} 张图片、{} 个视频、{} 个 XMP | (format!, written per language) | `screens/simple.rs:357` |
+| 将删除 {} | (format!, written per language) | `screens/simple.rs:806` |
+| {} 个媒体文件 | (fragment) | `screens/simple.rs:556` |
+| {} 个 XMP 文件 | (fragment) | `screens/simple.rs:557` |
+| {} 个媒体文件，已有 {} 个 XMP | (fragment) | `screens/simple.rs:600` |
 
 ## 物种名替换 translate
 

@@ -76,10 +76,18 @@ The result area is kept until the next run of that screen starts, and is not res
   `/data/2024_spring_serval_output/serval_observe/tags.csv` → stays in `/data/2024_spring_serval_output/` (a CSV
   already inside a `*_serval_output` folder keeps that root).
 - The field shows the resolved path with "默认"; "更改…" sets a custom one, which is remembered per command.
-- Waxbill always passes `-o` and starts Serval with the output folder's parent as working directory, so nothing
+- For commands with an output folder, Waxbill passes `-o` and starts Serval with the output folder's parent as working directory, so nothing
   is written next to the app (finding G1).
-- `xmp init` gets `-o` too (its table); `rename`, `xmp update`, `xmp sync`, `xmp remove` write only next to the
-  data, and their run log goes to the output root.
+- XMP 初始化 uses the standard options checkbox 生成完整信息表, checked by default. See
+  [xmp-init](../boards/questions.html#xmp-init). Remember the choice with the other form options.
+  Checked, show the output card and pass `--info -o …/serval_init` for a whole-folder time and GPS report.
+  Unchecked, hide the card, ignore any custom output location and pass neither flag. Only missing
+  sidecars are created. The run summary still reports created, existing and failed counts.
+- Detect `--info` in `xmp init --help`. Older supported versions write the report unconditionally.
+  Keep the checkbox checked and disabled for them, explain why and use the original `-o` command.
+  Preserve the user's preference when switching programs.
+- `rename`, `xmp update`, `xmp sync` and `xmp remove` write only next to the data, and their run log
+  goes to the output root.
 
 ## 6. Pausing and cancelling
 

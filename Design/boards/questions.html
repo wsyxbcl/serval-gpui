@@ -112,6 +112,37 @@
   <div class="state-note">Shown only when Serval reports unresolved images (the <code>unresolved</code> event carries the species involved, with counts and the individual IDs seen). The rerun repeats the scan, so the button shows the last run's duration. "先不处理" keeps the result as it is (every individual paired with every species in those 6 images) with the banner from <code>run-states</code> ⑧.</div>
 </div>
 
+<div class="state" id="xmp-init" data-state="xmp-init">
+  <div class="state-label">④ xmp-init <code>持续收集时可取消生成完整信息表</code></div>
+  <div class="window compact" data-active="init">
+    <div class="main">
+      <div class="scroll"><div class="content mini-form">
+        <h2 class="screen-title">XMP 初始化</h2>
+        <p class="screen-sub">为照片和视频补建缺失的 XMP 文件，保留已有文件。 <a>帮助</a></p>
+        <div class="card">
+          <div class="field"><label>媒体文件夹</label>
+            <div class="path-input"><div class="input"><span class="value">/data/2024_spring</span></div><span class="btn">选择…</span></div>
+          </div>
+          <div class="field"><label>选项</label>
+            <div class="choice-row"><span class="check on">生成完整信息表</span></div>
+            <div class="choice-help">汇总全部媒体的拍摄时间和 GPS。取消勾选可跳过已有 XMP，不生成表格。</div>
+          </div>
+        </div>
+        <div class="card"><div class="field"><label>输出位置</label>
+          <div class="path-input"><div class="input"><span class="value">/data/2024_spring_serval_output</span><span class="suffix">默认</span></div><span class="btn">更改…</span></div>
+        </div></div>
+      </div></div>
+      <div class="runbar">
+        <div class="status"><div class="line"><span class="dot"></span><b>就绪</b> · 200 个媒体文件，已有 150 个 XMP</div>
+          <div class="cmd">serval xmp init --info -o …/serval_init /data/2024_spring</div></div>
+        <span class="btn ghost">复制命令</span>
+        <span class="btn primary wide">运行 <span class="kbd">Ctrl+Enter</span></span>
+      </div>
+    </div>
+  </div>
+  <div class="state-note">Clearing the checkbox hides the output card. The command becomes <code>serval xmp init /data/2024_spring</code>. Existing XMP files are skipped without reading their contents.</div>
+</div>
+
 <script src="components.js"></script>
 </body>
 </html>

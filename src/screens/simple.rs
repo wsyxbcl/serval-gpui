@@ -79,6 +79,7 @@ pub struct Values<'a> {
     choices: HashMap<&'static str, &'static str>,
     counts: &'a HashMap<&'static str, FolderCount>,
     pub output_dir: Option<PathBuf>,
+    supports_incremental_init: bool,
 }
 
 impl Values<'_> {
@@ -131,6 +132,9 @@ pub struct SimpleForm {
     choices: HashMap<&'static str, usize>,
     counts: HashMap<&'static str, FolderCount>,
     custom_output: Option<PathBuf>,
+    // Older Serval builds always produce the table. Keep the saved choice
+    // separate so switching programs does not overwrite it.
+    pub supports_incremental_init: bool,
     generation: usize,
     /// Its command is running: the inputs are disabled (the app also blocks the mouse).
     pub locked: bool,
@@ -166,6 +170,7 @@ impl SimpleForm {
             choices: spec.choices.iter().map(|c| (c.key, 0)).collect(),
             counts: HashMap::new(),
             custom_output: None,
+            supports_incremental_init: true,
             generation: 0,
             locked: false,
             _subscriptions: subscriptions,
@@ -231,8 +236,17 @@ impl SimpleForm {
         .detach();
     }
 
+    fn output_name(&self) -> Option<&'static str> {
+        if self.supports_incremental_init && self.flags.get("info") == Some(&false) {
+            return None;
+        }
+        self.spec.output
+    }
+
     fn output_root(&self, cx: &App) -> Option<PathBuf> {
-        if let Some(custom) = &self.custom_output {
+        if self.output_name().is_some()
+            && let Some(custom) = &self.custom_output
+        {
             return Some(custom.clone());
         }
         self.path(self.spec.output_from?, cx)
@@ -255,7 +269,8 @@ impl SimpleForm {
                 .map(|c| (c.key, c.options[self.choices[c.key]].1))
                 .collect(),
             counts: &self.counts,
-            output_dir: self.spec.output.and_then(|name| {
+            supports_incremental_init: self.supports_incremental_init,
+            output_dir: self.output_name().and_then(|name| {
                 self.output_root(cx)
                     .map(|root| output::command_dir(&root, name))
             }),
@@ -443,14 +458,23 @@ impl Render for SimpleForm {
             let mut flags = v_flex().gap(tokens.px("space-2"));
             for flag in spec.flags {
                 let key = flag.key;
+                let forced = key == "info" && !self.supports_incremental_init;
+                let help = if forced {
+                    Some((
+                        "当前 Serval 总会生成信息表。更新 Serval 后可跳过已有 XMP。",
+                        "This Serval always writes a report. Update Serval to skip existing XMP files.",
+                    ))
+                } else {
+                    flag.help
+                };
                 flags = flags.child(
                     v_flex()
                         .gap(px(0.))
                         .child(ui::checkbox(
                             key,
                             tr(flag.label),
-                            self.flags[key],
-                            false,
+                            forced || self.flags[key],
+                            forced || self.locked,
                             cx,
                             cx.listener(move |this, _, _, cx| {
                                 let next = !this.flags[key];
@@ -458,7 +482,7 @@ impl Render for SimpleForm {
                                 cx.notify();
                             }),
                         ))
-                        .when_some(flag.help, |row, help| {
+                        .when_some(help, |row, help| {
                             row.child(
                                 div()
                                     .pl(px(22.))
@@ -469,7 +493,7 @@ impl Render for SimpleForm {
             }
             inputs = inputs.child(field(t("选项", "Options"), cx).child(flags));
         }
-        let output_card = spec.output.map(|_| {
+        let output_card = self.output_name().map(|_| {
             let root = self.output_root(cx);
             card(cx).child(output_field(
                 root.as_deref(),
@@ -539,8 +563,8 @@ fn files_line(found: Option<FolderCount>, sidecars: bool) -> String {
 pub static XMP_INIT: Spec = Spec {
     key: "xmp_init",
     summary: (
-        "为媒体文件建立 XMP sidecar（已有的不改动），生成信息表单（用于数据检查）。",
-        "Creates XMP sidecars for media files (existing ones are kept) and a table for checking the data.",
+        "为照片和视频补建缺失的 XMP 文件，保留已有文件。",
+        "Create missing XMP sidecars for photos and videos. Existing files stay unchanged.",
     ),
     paths: &[PathSpec {
         key: "dir",
@@ -550,11 +574,22 @@ pub static XMP_INIT: Spec = Spec {
         help: None,
     }],
     choices: &[],
-    flags: &[],
+    flags: &[FlagSpec {
+        key: "info",
+        label: ("生成完整信息表", "Generate a full report"),
+        help: Some((
+            "汇总全部媒体的拍摄时间和 GPS。取消勾选可跳过已有 XMP，不生成表格。",
+            "Include capture times and GPS for all media. Uncheck to skip existing XMP files and omit the report.",
+        )),
+        default: true,
+    }],
     output: Some("init"),
     output_from: Some("dir"),
     build: |v| {
         let mut args = vec!["xmp".into(), "init".into()];
+        if v.supports_incremental_init && v.flag("info") {
+            args.push("--info".into());
+        }
         if let Some(out) = &v.output_dir {
             args.extend(["-o".into(), out.to_string_lossy().into()]);
         }

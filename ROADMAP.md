@@ -13,6 +13,9 @@ Rules:
 
 ## Agent Work
 
+- [x] Keep full XMP initialization reports on by default and offer incremental creation with compatible Serval builds.
+  Verified both modes and the older report-only command on Linux with the GPUI driver.
+
 - [x] Set the Waxbill version to 2.1.0-rc.5 after the GPUI upgrade and deployment preview fixes. Packaging is deferred.
 
 - [x] Harden batch naming, preview cancellation, JPEG metadata and MP4 export for 2.1.0-rc.3.

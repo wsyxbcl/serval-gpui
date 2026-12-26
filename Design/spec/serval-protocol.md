@@ -80,6 +80,10 @@ they can be told apart from ordinary messages. Progress bars are not drawn in th
 - `summary` fields depend on the command: transfers (`written`, `already`, `skipped`, `replaced`, `failed`; with
   `dry_run`: `to_write`, `already`, `conflicting`), updates (`updated`, `already`, `failed`), init (`created`,
   `existing`, `failed`), sync/remove (`done`, `skipped`, `failed`).
+- `xmp init` skips media with an existing sidecar and emits no CSV by default. Use `--info` or an
+  explicit `-o` to include every media file in the report. A per-file failure emits `file_error`
+  with the media path and message. Serval finishes the other files, writes the report if requested
+  (including `xmp_status=failed` rows), then exits with code 1.
 - `error` with a `path` is one file's problem (e.g. an update row that does not match); `error` without a path is
   the run's failure, emitted last.
 - `--progress` is a global option (`serval --progress json …` or after the subcommand).
