@@ -6,11 +6,13 @@ use crate::i18n::t;
 use crate::theme::TokensExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, IconName, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Icon, IconName, StyledExt, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Idle,
     Running,
@@ -169,7 +171,9 @@ where
                                     })
                                     .when(copied, |btn| btn.text_color(success))
                                     .tooltip(tip)
-                                    .on_click(move |_, window, cx| on_copy(cmd.clone(), window, cx)),
+                                    .on_click(move |_, window, cx| {
+                                        on_copy(cmd.clone(), window, cx)
+                                    }),
                             )
                         })
                         .when_some(bar.secondary, |row, label| {

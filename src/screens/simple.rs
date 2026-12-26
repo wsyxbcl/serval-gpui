@@ -386,7 +386,8 @@ impl Render for SimpleForm {
                                     self.locked,
                                     cx,
                                 )
-                                .on_click(cx.listener(move |_, _, window, cx| match kind {
+                                .on_click(cx.listener(
+                                    move |_, _, window, cx| match kind {
                                         PathKind::Folder => pick_folder(
                                             window,
                                             cx,
@@ -411,7 +412,8 @@ impl Render for SimpleForm {
                                                 )
                                             },
                                         ),
-                                    })),
+                                    },
+                                )),
                             ),
                     )
                     .children(self.found_line(path, cx)),

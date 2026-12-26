@@ -106,7 +106,7 @@ pub struct Waxbill {
     page_scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
     more_tools_open: bool,
-    command_copied: bool,
+    copied_command: Option<String>,
     copy_seq: u64,
     next_run_id: u64,
     pub(crate) help: crate::help::HelpState,
@@ -195,7 +195,7 @@ impl Waxbill {
             page_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
             more_tools_open: false,
-            command_copied: false,
+            copied_command: None,
             copy_seq: 0,
             next_run_id: 0,
             help: Default::default(),
@@ -689,10 +689,10 @@ impl Waxbill {
     }
 
     fn copy_command(&mut self, command: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(command));
+        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
         self.copy_seq += 1;
         let seq = self.copy_seq;
-        self.command_copied = true;
+        self.copied_command = Some(command);
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -700,7 +700,7 @@ impl Waxbill {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.copy_seq == seq {
-                    this.command_copied = false;
+                    this.copied_command = None;
                     cx.notify();
                 }
             });
@@ -714,7 +714,8 @@ impl Waxbill {
         let command = crate::screens::display_command(&plan.args);
         let serval_ready = matches!(self.serval, ServalStatus::Ready { .. });
         let other_running = self.running_screen().is_some_and(|s| s != self.screen);
-        let copied = self.command_copied;
+        let copied =
+            !command.is_empty() && self.copied_command.as_deref() == Some(command.as_str());
         let idle = |title: &str, detail: String, enabled: bool| Bar {
             tone: Tone::Idle,
             title: title.to_string(),
@@ -943,18 +944,16 @@ impl Waxbill {
                                         cx.notify();
                                     })),
                             )
-                            .child(
-                                div()
-                                    .mx(px(4.))
-                                    .w(px(1.))
-                                    .h(px(14.))
-                                    .bg(cx.theme().border),
-                            )
+                            .child(div().mx(px(4.)).w(px(1.)).h(px(14.)).bg(cx.theme().border))
                             .child({
                                 let is_dark = cx.theme().mode.is_dark();
                                 crate::ui::title_icon_button(
                                     "title-theme",
-                                    if is_dark { IconName::Sun } else { IconName::Moon },
+                                    if is_dark {
+                                        IconName::Sun
+                                    } else {
+                                        IconName::Moon
+                                    },
                                     false,
                                     if is_dark {
                                         t("切换到浅色模式", "Switch to light mode")
@@ -963,17 +962,19 @@ impl Waxbill {
                                     },
                                     cx,
                                 )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.set_appearance(
-                                        if is_dark {
-                                            Appearance::Light
-                                        } else {
-                                            Appearance::Dark
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                }))
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.set_appearance(
+                                            if is_dark {
+                                                Appearance::Light
+                                            } else {
+                                                Appearance::Dark
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ))
                             })
                             .when(has_help, |row| {
                                 row.child(
@@ -984,9 +985,7 @@ impl Waxbill {
                                         t("帮助 (F1)", "Help (F1)"),
                                         cx,
                                     )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_help(cx)
-                                    })),
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_help(cx))),
                                 )
                             })
                             .child(
@@ -997,10 +996,12 @@ impl Waxbill {
                                     t("设置 (Ctrl+,)", "Settings (Ctrl+,)"),
                                     cx,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.go(ScreenId::Settings, cx);
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.go(ScreenId::Settings, cx);
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                     ),
             )

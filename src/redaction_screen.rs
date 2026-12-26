@@ -6,12 +6,7 @@ use crate::scroll_area::with_scrollbar;
 use crate::settings::Settings;
 use crate::theme::TokensExt;
 use crate::ui;
-use gpui_kit::component::{
-    ActiveTheme as _, StyledExt,
-    h_flex,
-    input::InputState,
-    v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, StyledExt, h_flex, input::InputState, v_flex};
 use gpui_kit::*;
 use maze_serval_gpui::redaction::{export, picture::Picture, video};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
@@ -48,7 +43,7 @@ pub struct Redaction {
     picture: Picture,
     custom: Option<Entity<InputState>>,
     pub(crate) stop: Option<Arc<AtomicBool>>,
-    summary: String,
+    status: Option<(BarTone, String)>,
     preview: Option<Preview>,
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     preview_stop: Option<Arc<AtomicBool>>,
@@ -78,7 +73,7 @@ impl Redaction {
         }
         self.drag = None;
         self.preview = None;
-        self.summary.clear();
+        self.status = None;
         self.failures.clear();
         cx.notify();
     }
@@ -211,8 +206,11 @@ impl Redaction {
                         view.jpeg_cache = preview.jpeg.take();
                         view.sample = Some(preview.path.clone());
                         view.preview = Some(preview);
+                        if matches!(view.status, Some((BarTone::Idle, _))) {
+                            view.status = None;
+                        }
                     }
-                    Some(Err(e)) => view.summary = e.to_string(),
+                    Some(Err(e)) => view.status = Some((BarTone::Danger, e.to_string())),
                     None => (),
                 }
                 cx.notify();
@@ -263,13 +261,16 @@ impl Redaction {
                 };
                 if let Some((path, done)) = last {
                     let _ = this.update(cx, |view, cx| {
-                        view.summary = format!(
-                            "{} {} · {} {}",
-                            t("已处理", "Processed"),
-                            done,
-                            t("当前文件", "Current file"),
-                            path.display()
-                        );
+                        view.status = Some((
+                            BarTone::Running,
+                            format!(
+                                "{} {} · {} {}",
+                                t("已处理", "Processed"),
+                                done,
+                                t("当前文件", "Current file"),
+                                path.display()
+                            ),
+                        ));
                         cx.notify();
                     });
                 }
@@ -285,7 +286,8 @@ impl Redaction {
                 view.stop = None;
                 match result {
                     Ok(report) => {
-                        view.summary = format!(
+                        let tone = report_tone(report.cancelled, report.errors.len());
+                        let message = format!(
                             "{} · {} {} · {} {} · {} {}",
                             if report.cancelled {
                                 t("已取消", "Cancelled")
@@ -299,13 +301,14 @@ impl Redaction {
                             report.errors.len(),
                             t("失败", "failed")
                         );
+                        view.status = Some((tone, message));
                         view.failures = report
                             .errors
                             .into_iter()
                             .map(|(path, e)| format!("{} — {e}", path.display()))
                             .collect();
                     }
-                    Err(e) => view.summary = e.to_string(),
+                    Err(e) => view.status = Some((BarTone::Danger, e.to_string())),
                 }
                 cx.notify();
             });
@@ -359,13 +362,14 @@ impl Render for Redaction {
                     view.reset_result(cx);
                 });
             }));
-        let dest_btn = ui::outline_button("redact-dest", t("选择…", "Choose…"), busy, cx)
-            .on_click(cx.listener(|_, _, window, cx| {
+        let dest_btn = ui::outline_button("redact-dest", t("选择…", "Choose…"), busy, cx).on_click(
+            cx.listener(|_, _, window, cx| {
                 pick_folder(window, cx, |view: &mut Self, path, _, cx| {
                     view.destination = Some(path);
                     view.reset_result(cx);
                 });
-            }));
+            }),
+        );
 
         let mut io_section = card(cx)
             .child(
@@ -434,7 +438,8 @@ impl Render for Redaction {
                 });
             },
         );
-        let mut metadata_section = card(cx).child(field(t("元数据策略", "Metadata policy"), cx).child(meta_mode));
+        let mut metadata_section =
+            card(cx).child(field(t("元数据策略", "Metadata policy"), cx).child(meta_mode));
         if self.metadata.advanced {
             let switches = [
                 (
@@ -443,11 +448,7 @@ impl Render for Redaction {
                     self.metadata.remove_gps,
                 ),
                 (1, t("备注", "Comments"), self.metadata.remove_comments),
-                (
-                    2,
-                    t("设备编号", "Device IDs"),
-                    self.metadata.remove_device,
-                ),
+                (2, t("设备编号", "Device IDs"), self.metadata.remove_device),
             ];
             let checkboxes = switches.into_iter().map(|(key, label, selected)| {
                 ui::checkbox(
@@ -537,11 +538,7 @@ impl Render for Redaction {
             busy,
             cx,
             move |idx, _, cx| {
-                let next = if idx == 0 {
-                    Picture::Unchanged
-                } else {
-                    crop_3
-                };
+                let next = if idx == 0 { Picture::Unchanged } else { crop_3 };
                 pic_entity.update(cx, |view, cx| view.save_picture(next, cx));
             },
         );
@@ -568,7 +565,8 @@ impl Render for Redaction {
                 f32::from(bottom) / 100.
             ),
         };
-        let mut picture_section = card(cx).child(field(t("画面处理", "Picture edit"), cx).child(picture_preset));
+        let mut picture_section =
+            card(cx).child(field(t("画面处理", "Picture edit"), cx).child(picture_preset));
         if let Some(custom) = &self.custom {
             picture_section = picture_section
                 .child(
@@ -583,11 +581,14 @@ impl Render for Redaction {
                                     match parse_region(&text) {
                                         Some(p) => view.save_picture(p, cx),
                                         None => {
-                                            view.summary = t(
-                                                "请输入有效的 2 或 4 个百分比，以逗号分隔。",
-                                                "Enter two or four valid comma-separated percentages.",
-                                            )
-                                            .into();
+                                            view.status = Some((
+                                                BarTone::Danger,
+                                                t(
+                                                    "请输入有效的 2 或 4 个百分比，以逗号分隔。",
+                                                    "Enter two or four valid comma-separated percentages.",
+                                                )
+                                                .into(),
+                                            ));
                                             cx.notify();
                                         }
                                     }
@@ -928,11 +929,14 @@ impl Render for Redaction {
                                 if let Some(rule) = rule {
                                     v.save_picture(rule, cx);
                                     v.preview(false, None, window, cx);
-                                    v.summary = t(
-                                        "已保存选区，正在预览当前规则。",
-                                        "Selection saved; previewing the current rule.",
-                                    )
-                                    .into();
+                                    v.status = Some((
+                                        BarTone::Idle,
+                                        t(
+                                            "已保存选区，正在预览当前规则。",
+                                            "Selection saved; previewing the current rule.",
+                                        )
+                                        .into(),
+                                    ));
                                 } else {
                                     cx.notify();
                                 }
@@ -1015,24 +1019,22 @@ impl Render for Redaction {
             .global::<Settings>()
             .value("redaction.tools")
             .map(|dir| format!("FFmpeg: {dir}"))
-            .unwrap_or_else(|| {
-                t("FFmpeg：自动查找", "FFmpeg: auto-detect").into()
-            });
+            .unwrap_or_else(|| t("FFmpeg：自动查找", "FFmpeg: auto-detect").into());
         let running = self.stop.is_some();
         let ready = !busy && !self.inputs.is_empty() && self.destination.is_some();
         let (bar_tone, bar_title, bar_detail) = if running {
+            let detail = self
+                .status
+                .as_ref()
+                .map(|(_, text)| text.clone())
+                .unwrap_or_default();
             (
                 BarTone::Running,
                 t("正在导出媒体副本…", "Exporting media copies…").to_owned(),
-                self.summary.clone(),
+                detail,
             )
-        } else if !self.summary.is_empty() {
-            let tone = if !self.failures.is_empty() {
-                BarTone::Warning
-            } else {
-                BarTone::Success
-            };
-            (tone, self.summary.clone(), ffmpeg_status)
+        } else if let Some((tone, text)) = &self.status {
+            (*tone, text.clone(), ffmpeg_status)
         } else if ready {
             (
                 BarTone::Idle,
@@ -1047,8 +1049,11 @@ impl Render for Redaction {
         } else {
             (
                 BarTone::Idle,
-                t("请选择待处理媒体与输出文件夹", "Choose source media and an output folder")
-                    .to_owned(),
+                t(
+                    "请选择待处理媒体与输出文件夹",
+                    "Choose source media and an output folder",
+                )
+                .to_owned(),
                 ffmpeg_status,
             )
         };
@@ -1134,9 +1139,32 @@ fn parse_region(text: &str) -> Option<Picture> {
     }
 }
 
+fn report_tone(cancelled: bool, error_count: usize) -> BarTone {
+    if error_count > 0 {
+        BarTone::Warning
+    } else if cancelled {
+        BarTone::Idle
+    } else {
+        BarTone::Success
+    }
+}
+
 fn clamp_point(bounds: Bounds<Pixels>, p: Point<Pixels>) -> Point<Pixels> {
     point(
         p.x.clamp(bounds.left(), bounds.right()),
         p.y.clamp(bounds.top(), bounds.bottom()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BarTone, report_tone};
+
+    #[test]
+    fn report_tone_distinguishes_success_warning_and_cancel() {
+        assert_eq!(report_tone(false, 0), BarTone::Success);
+        assert_eq!(report_tone(false, 2), BarTone::Warning);
+        assert_eq!(report_tone(true, 0), BarTone::Idle);
+        assert_eq!(report_tone(true, 1), BarTone::Warning);
+    }
 }

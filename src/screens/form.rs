@@ -147,7 +147,13 @@ pub fn output_field<V: 'static>(
                 .child(crate::ui::path_display(
                     root.map(|p| p.to_string_lossy().to_string()),
                     t("选择输入后确定", "Set after choosing the input"),
-                    root.map(|_| if custom { t("自定义", "custom") } else { t("默认", "default") }),
+                    root.map(|_| {
+                        if custom {
+                            t("自定义", "custom")
+                        } else {
+                            t("默认", "default")
+                        }
+                    }),
                     cx,
                 ))
                 .child(

@@ -560,12 +560,21 @@ impl Render for Browse {
             field(t("标签表", "Tags table"), cx)
                 .child(
                     crate::ui::field_row(cx)
-                        .child(div().flex_1().min_w_0().child(crate::ui::text_input(
-                            &self.csv, false, cx,
-                        )))
                         .child(
-                            crate::ui::outline_button("choose-csv", t("选择…", "Choose…"), false, cx)
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(crate::ui::text_input(&self.csv, false, cx)),
+                        )
+                        .child(
+                            crate::ui::outline_button(
+                                "choose-csv",
+                                t("选择…", "Choose…"),
+                                false,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
                                     let paths = cx.prompt_for_paths(PathPromptOptions {
                                         files: true,
                                         directories: false,
@@ -588,7 +597,8 @@ impl Render for Browse {
                                         }
                                     })
                                     .detach();
-                                })),
+                                },
+                            )),
                         ),
                 )
                 .child(summary)

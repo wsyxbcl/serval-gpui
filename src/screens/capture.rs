@@ -508,9 +508,9 @@ impl Render for CaptureForm {
                                     self.locked,
                                     cx,
                                 )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.choose_csv(window, cx)
-                                })),
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.choose_csv(window, cx)),
+                                ),
                             ),
                     )
                     .children(self.table_line(cx))

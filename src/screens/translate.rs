@@ -443,12 +443,15 @@ impl Render for TranslateForm {
         let path_row =
             |input: &Entity<InputState>, id: &'static str, which: usize, cx: &mut Context<Self>| {
                 crate::ui::field_row(cx)
-                    .child(div().flex_1().min_w_0().child(crate::ui::text_input(
-                        input, locked, cx,
-                    )))
                     .child(
-                        crate::ui::outline_button(id, t("选择…", "Choose…"), locked, cx)
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(crate::ui::text_input(input, locked, cx)),
+                    )
+                    .child(
+                        crate::ui::outline_button(id, t("选择…", "Choose…"), locked, cx).on_click(
+                            cx.listener(move |this, _, window, cx| {
                                 let input = if which == 0 {
                                     this.table.clone()
                                 } else {
@@ -475,7 +478,8 @@ impl Render for TranslateForm {
                                     }
                                 })
                                 .detach();
-                            })),
+                            }),
+                        ),
                     )
             };
         let read = match &self.files {

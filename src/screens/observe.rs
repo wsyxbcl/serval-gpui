@@ -360,103 +360,107 @@ impl Render for ObserveForm {
         let tokens = cx.tokens().clone();
         let output_root = self.input_path(cx).map(|input| self.output_root(&input));
 
-        let input_card = card(cx)
-            .child(accept_drop(
-                field(t("媒体文件夹或 CSV 清单", "Media folder or CSV list"), cx)
-                    .child(
-                        ui::field_row(cx)
-                            .child(div().flex_1().min_w_0().child(ui::text_input(
-                                &self.input,
-                                self.locked,
-                                cx,
-                            )))
-                            .child(
-                                ui::outline_button(
-                                    "choose-input",
-                                    t("文件夹…", "Folder…"),
+        let input_card =
+            card(cx)
+                .child(accept_drop(
+                    field(t("媒体文件夹或 CSV 清单", "Media folder or CSV list"), cx)
+                        .child(
+                            ui::field_row(cx)
+                                .child(div().flex_1().min_w_0().child(ui::text_input(
+                                    &self.input,
                                     self.locked,
                                     cx,
+                                )))
+                                .child(
+                                    ui::outline_button(
+                                        "choose-input",
+                                        t("文件夹…", "Folder…"),
+                                        self.locked,
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| this.choose_folder(window, cx),
+                                    )),
                                 )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.choose_folder(window, cx)
-                                })),
-                            )
-                            .child(
-                                ui::outline_button("choose-list", "CSV…", self.locked, cx)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.choose_list(window, cx)
-                                    })),
+                                .child(
+                                    ui::outline_button("choose-list", "CSV…", self.locked, cx)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.choose_list(window, cx)
+                                        })),
+                                ),
+                        )
+                        .children(self.found_line(cx)),
+                    &self.input,
+                    cx,
+                ))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_start()
+                        .gap(tokens.px("space-6"))
+                        .child(field(t("读取来源", "Read from"), cx).child(h_flex().child(
+                            segmented(
+                                "observe-source",
+                                &[
+                                    t("媒体文件", "Media files"),
+                                    t("XMP sidecar", "XMP sidecars"),
+                                ],
+                                self.read_sidecars as usize,
+                                cx,
+                                {
+                                    let this = cx.entity().downgrade();
+                                    move |index, _, cx| {
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.read_sidecars = index == 1;
+                                            cx.notify();
+                                        });
+                                    }
+                                },
                             ),
-                    )
-                    .children(self.found_line(cx)),
-                &self.input,
-                cx,
-            ))
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(tokens.px("space-6"))
-                    .child(
-                        field(t("读取来源", "Read from"), cx).child(h_flex().child(segmented(
-                            "observe-source",
-                            &[t("媒体文件", "Media files"), t("XMP sidecar", "XMP sidecars")],
-                            self.read_sidecars as usize,
-                            cx,
-                            {
-                                let this = cx.entity().downgrade();
-                                move |index, _, cx| {
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.read_sidecars = index == 1;
-                                        cx.notify();
-                                    });
-                                }
-                            },
-                        ))),
-                    )
-                    .child(
-                        field(t("包含内容", "Include"), cx).child(
-                            h_flex()
-                                .flex_wrap()
-                                .gap(px(18.))
-                                .child(ui::checkbox(
-                                    "images",
-                                    t("图片", "Images"),
-                                    self.images,
-                                    false,
-                                    cx,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.images = !this.images;
-                                        cx.notify();
-                                    }),
-                                ))
-                                .child(ui::checkbox(
-                                    "videos",
-                                    t("视频", "Videos"),
-                                    self.videos,
-                                    false,
-                                    cx,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.videos = !this.videos;
-                                        cx.notify();
-                                    }),
-                                ))
-                                .when(self.supports_gps, |row| {
-                                    row.child(ui::checkbox(
-                                        "observe-gps",
-                                        t("GPS 坐标", "GPS coordinates"),
-                                        self.gps,
+                        )))
+                        .child(
+                            field(t("包含内容", "Include"), cx).child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .gap(px(18.))
+                                    .child(ui::checkbox(
+                                        "images",
+                                        t("图片", "Images"),
+                                        self.images,
                                         false,
                                         cx,
                                         cx.listener(|this, _, _, cx| {
-                                            this.gps = !this.gps;
+                                            this.images = !this.images;
                                             cx.notify();
                                         }),
                                     ))
-                                }),
+                                    .child(ui::checkbox(
+                                        "videos",
+                                        t("视频", "Videos"),
+                                        self.videos,
+                                        false,
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.videos = !this.videos;
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .when(self.supports_gps, |row| {
+                                        row.child(ui::checkbox(
+                                            "observe-gps",
+                                            t("GPS 坐标", "GPS coordinates"),
+                                            self.gps,
+                                            false,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.gps = !this.gps;
+                                                cx.notify();
+                                            }),
+                                        ))
+                                    }),
+                            ),
                         ),
-                    ),
-            );
+                );
 
         let output_card = card(cx)
             .child(output_field(

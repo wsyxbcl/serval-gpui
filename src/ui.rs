@@ -282,9 +282,11 @@ pub fn checkbox(
         .justify_center()
         .border_1()
         .when(checked, |b| {
-            b.bg(accent)
-                .border_color(accent)
-                .child(Icon::new(IconName::Check).size(px(10.)).text_color(rgb(0xffffff)))
+            b.bg(accent).border_color(accent).child(
+                Icon::new(IconName::Check)
+                    .size(px(10.))
+                    .text_color(rgb(0xffffff)),
+            )
         })
         .when(!checked, |b| b.bg(surface).border_color(input_border));
 
@@ -333,7 +335,11 @@ pub fn path_display(
                 .truncate()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(tokens.px("text-sm"))
-                .text_color(if is_empty { muted } else { cx.theme().foreground })
+                .text_color(if is_empty {
+                    muted
+                } else {
+                    cx.theme().foreground
+                })
                 .child(value.unwrap_or_else(|| placeholder.to_string())),
         )
         .when_some(badge, |row, tag| {

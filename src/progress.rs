@@ -246,24 +246,29 @@ impl Progress {
                         cx,
                     ))
                     .child(
-                        ui::outline_button("clear-progress", t("清除缓存", "Clear cache"), self.busy, cx)
-                            .on_click(move |_, _, cx| {
-                                entity.update(cx, |view, cx| {
-                                    if view.busy {
-                                        return;
+                        ui::outline_button(
+                            "clear-progress",
+                            t("清除缓存", "Clear cache"),
+                            self.busy,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| {
+                            entity.update(cx, |view, cx| {
+                                if view.busy {
+                                    return;
+                                }
+                                match progress_cache::clear(&root) {
+                                    Ok(()) => {
+                                        view.results = None;
+                                        view.error = None;
+                                        view.root = None;
+                                        view.expanded.clear();
                                     }
-                                    match progress_cache::clear(&root) {
-                                        Ok(()) => {
-                                            view.results = None;
-                                            view.error = None;
-                                            view.root = None;
-                                            view.expanded.clear();
-                                        }
-                                        Err(err) => view.error = Some(err),
-                                    }
-                                    cx.notify();
-                                })
-                            }),
+                                    Err(err) => view.error = Some(err),
+                                }
+                                cx.notify();
+                            })
+                        }),
                     ),
             );
             if let Some(err) = &self.error {
@@ -350,9 +355,12 @@ impl Progress {
         let folder = path.to_owned();
         line = line
             .child(div().flex_1())
-            .child(div().w(px(110.)).flex_shrink_0().child(ui::progress_bar(
-                fraction, complete, cx,
-            )))
+            .child(
+                div()
+                    .w(px(110.))
+                    .flex_shrink_0()
+                    .child(ui::progress_bar(fraction, complete, cx)),
+            )
             .child(
                 div()
                     .min_w(px(195.))
