@@ -1,6 +1,23 @@
-# Picture regions
+# Media redaction
 
 [Media redaction board](../boards/redaction.html) · [Split workspace](shell.md)
+
+## Media selection
+
+- Offer files, a folder or a CSV list. A completed Read tags run on original media can open
+  its tags table here. Keep XMP runs separate. Reuse Read tags with GPS enabled for new scans.
+- Read a UTF-8 CSV with a path column in the background. Resolve relative paths beside the CSV.
+  Count distinct JPEG and MP4 paths. Show skipped failed and unsupported rows. Never expand a
+  directory supplied by a list. Check actual availability during export, as for individually picked files.
+- Default to all supported paths. Offer an explicit filter for valid latitude and longitude pairs.
+  A single zero is valid. Ignore 0,0, invalid ranges and non-finite values. Any successful row
+  with a usable pair qualifies that path. This filter cannot detect coordinates printed on an image.
+  If columns are missing, explain how to produce them. Never silently broaden a GPS-only selection.
+- Show selected and total counts, sample names and a button to preview the first selected file.
+  Clear stale samples when the selection changes. Disable export while reading, after a list error
+  and for an empty selection. Reuse the existing output naming and collision handling.
+
+## Picture regions
 
 - Keep the existing metadata policy and one picture rule for a batch. Users decide which preset
   to use with each camera or file type. Use local named presets for a crop or an opaque mask.

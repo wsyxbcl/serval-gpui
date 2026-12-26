@@ -537,31 +537,13 @@ fn preview_list(path: &Path) -> Result<Found, String> {
 }
 
 fn count_list<R: std::io::Read>(mut reader: csv::Reader<R>, base: &Path) -> Result<Found, String> {
-    let headers = reader.headers().map_err(|err| err.to_string())?;
-    let mut seen = HashSet::new();
-    if let Some(name) = headers.iter().find(|name| !seen.insert(*name)) {
-        return Err(format!(
-            "{}: {name}",
-            t("清单列名重复", "Duplicate list column")
-        ));
-    }
-    let column = headers
-        .iter()
-        .position(|name| name == "path")
-        .ok_or_else(|| t("清单缺少 path 列", "the list needs a path column").to_string())?;
+    let column = crate::table::list_path_column(reader.headers().map_err(|err| err.to_string())?)?;
     let mut files = HashSet::new();
     let mut rows = 0;
     for record in reader.records() {
         let record = record.map_err(|err| err.to_string())?;
         rows += 1;
-        let file = record.get(column).unwrap_or_default();
-        if file.trim().is_empty() {
-            return Err(format!(
-                "{} {}",
-                t("path 为空，行号", "empty path at row"),
-                rows + 1
-            ));
-        }
+        let file = crate::table::list_path(&record, column, rows + 1)?;
         files.insert(base.join(file));
     }
     if files.is_empty() {

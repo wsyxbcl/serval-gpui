@@ -1,4 +1,4 @@
-//! Export JPEG sharing copies into a separate, user-selected directory.
+//! Export JPEG and MP4 sharing copies into a separate, user-selected directory.
 use super::picture::{Picture, export_jpeg};
 use super::video::{self, Tools};
 use std::collections::HashSet;
@@ -21,6 +21,15 @@ fn jpeg(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
 }
 
+pub fn supported(path: &Path) -> bool {
+    jpeg(path) || video::is_video(path)
+}
+
+pub enum Inputs<'a> {
+    Picked(&'a [PathBuf]),
+    ListedFiles(&'a [PathBuf]),
+}
+
 pub fn export(
     inputs: &[PathBuf],
     destination: &Path,
@@ -30,7 +39,7 @@ pub fn export(
     stop: &AtomicBool,
 ) -> io::Result<Report> {
     export_with_progress(
-        inputs,
+        Inputs::Picked(inputs),
         destination,
         metadata,
         picture,
@@ -41,7 +50,7 @@ pub fn export(
 }
 
 pub fn export_with_progress(
-    inputs: &[PathBuf],
+    inputs: Inputs<'_>,
     destination: &Path,
     metadata: super::labels::Metadata,
     picture: Picture,
@@ -49,6 +58,10 @@ pub fn export_with_progress(
     stop: &AtomicBool,
     mut progress: impl FnMut(&Path, usize),
 ) -> io::Result<Report> {
+    let (inputs, recursive) = match inputs {
+        Inputs::Picked(paths) => (paths, true),
+        Inputs::ListedFiles(paths) => (paths, false),
+    };
     let dest = destination.canonicalize()?;
     if inputs.is_empty() || !dest.is_dir() {
         return Err(io::Error::other(
@@ -59,8 +72,12 @@ pub fn export_with_progress(
     let mut report = Report::default();
     let mut tools = None;
     for path in inputs {
+        if stop.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            return Ok(report);
+        }
         let input = match path.canonicalize() {
-            Ok(input) if input.is_dir() || jpeg(&input) || video::is_video(&input) => input,
+            Ok(input) if (recursive && input.is_dir()) || supported(&input) => input,
             Ok(_) => {
                 report
                     .errors
@@ -121,12 +138,18 @@ pub fn export_with_progress(
         }
         let result = (|| -> io::Result<()> {
             let ty = fs::symlink_metadata(&source)?.file_type();
+            // A directory named "frame.jpg" must never expand a CSV selection.
+            if ty.is_dir() && !recursive {
+                return Err(io::Error::other(
+                    "Expected a listed file, found a directory",
+                ));
+            }
             if ty.is_dir() {
                 for child in fs::read_dir(&source)? {
                     let child = child?;
                     queue.push((child.path(), target.join(child.file_name())));
                 }
-            } else if ty.is_file() && (jpeg(&source) || video::is_video(&source)) {
+            } else if ty.is_file() && supported(&source) {
                 progress(
                     &source,
                     report.written + report.existing + report.errors.len(),
@@ -207,6 +230,29 @@ pub fn export_with_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn listed_directories_cannot_add_unlisted_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("camera.jpg");
+        let dest = dir.path().join("share");
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(&dest).unwrap();
+        image::RgbImage::new(4, 4)
+            .save(folder.join("private.jpg"))
+            .unwrap();
+        let report = export_with_progress(
+            Inputs::ListedFiles(&[folder]),
+            &dest,
+            Default::default(),
+            Picture::Unchanged,
+            None,
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!((report.written, report.errors.len()), (0, 1));
+    }
+
     #[test]
     fn duplicate_names_from_different_cameras_are_stable_on_retry() {
         let tmp = tempfile::tempdir().unwrap();

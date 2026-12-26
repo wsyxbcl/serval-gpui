@@ -1,6 +1,8 @@
 //! Tools → Media redaction. A local job independent of the Serval binary.
 mod presets;
 mod region;
+mod sources;
+use sources::Source;
 
 use crate::i18n::{count, t};
 use crate::run_bar::{Bar, Tone as BarTone, run_bar};
@@ -46,7 +48,9 @@ use std::sync::{
 };
 
 pub struct Redaction {
-    inputs: Vec<PathBuf>,
+    source: Source,
+    gps_only: bool,
+    list_task: Option<Task<()>>,
     destination: Option<PathBuf>,
     metadata: maze_serval_gpui::redaction::labels::Metadata,
     picture: Picture,
@@ -84,7 +88,9 @@ impl Redaction {
             preset_name,
             presets: Presets::load(cx),
             _subscriptions: subscriptions,
-            inputs: Vec::new(),
+            source: Source::Picked(Vec::new()),
+            gps_only: false,
+            list_task: None,
             destination: None,
             metadata: Default::default(),
             picture: Picture::Unchanged,
@@ -102,6 +108,13 @@ impl Redaction {
     }
 
     pub fn example(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+        {
+            self.set_list(path, cx);
+            return;
+        }
         self.sample = Some(path);
         self.preview(false, None, window, cx);
     }
@@ -134,7 +147,7 @@ impl Redaction {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sample = self.sample.clone();
+        let sample = self.sample.clone().or_else(|| self.first_listed().cloned());
         let moment = self.moment;
         let cached = self.jpeg_cache.clone();
         let picked = (choose || sample.is_none()).then(|| {
@@ -268,14 +281,22 @@ impl Redaction {
         })
         .detach();
     }
+    fn first_listed(&self) -> Option<&PathBuf> {
+        match &self.source {
+            Source::List(_, list) => list.selected(self.gps_only).first(),
+            _ => None,
+        }
+    }
+
     fn run(&mut self, cx: &mut Context<Self>) {
-        if self.stop.is_some() || self.inputs.is_empty() {
+        if self.stop.is_some() || self.source.paths(self.gps_only).is_empty() {
             return;
         }
         let Some(dest) = self.destination.clone() else {
             return;
         };
-        let inputs = self.inputs.clone();
+        let source = self.source.clone();
+        let gps_only = self.gps_only;
         let metadata = self.metadata;
         let tools_dir = cx
             .global::<Settings>()
@@ -287,8 +308,14 @@ impl Redaction {
         self.reset_result(cx);
         let (sender, receiver) = std::sync::mpsc::channel();
         let job = cx.background_executor().spawn(async move {
+            let paths = source.paths(gps_only);
+            let inputs = if matches!(source, Source::List(..)) {
+                export::Inputs::ListedFiles(paths)
+            } else {
+                export::Inputs::Picked(paths)
+            };
             export::export_with_progress(
-                &inputs,
+                inputs,
                 &dest,
                 metadata,
                 picture,
@@ -370,48 +397,12 @@ impl Render for Redaction {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let vp = ui::Viewport::from_window(window, cx);
-        let busy = self.stop.is_some() || self.preview_stop.is_some();
+        let busy = self.stop.is_some()
+            || self.preview_stop.is_some()
+            || matches!(self.source, Source::Reading(_));
         let entity = cx.entity();
 
         // ── Section 1: Sources & Output ─────────────────────────────────────────
-        let input_summary = match self.inputs.as_slice() {
-            [] => None,
-            [single] => Some(single.display().to_string()),
-            many => Some(format!(
-                "{} {}",
-                count(many.len()),
-                t("项媒体输入", "media items selected")
-            )),
-        };
-        let files_btn = ui::outline_button("redact-files", t("选择文件…", "Files…"), busy, cx)
-            .on_click(cx.listener(|_, _, window, cx| {
-                let picked = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: true,
-                    prompt: None,
-                });
-                cx.spawn_in(window, async move |this, cx| {
-                    if let Ok(Ok(Some(paths))) = picked.await {
-                        let _ = this.update(cx, |view, cx| {
-                            view.sample = None;
-                            view.jpeg_cache = None;
-                            view.inputs = paths;
-                            view.reset_result(cx);
-                        });
-                    }
-                })
-                .detach();
-            }));
-        let folder_btn = ui::outline_button("redact-folder", t("选择文件夹…", "Folder…"), busy, cx)
-            .on_click(cx.listener(|_, _, window, cx| {
-                pick_folder(window, cx, |view: &mut Self, path, _, cx| {
-                    view.sample = None;
-                    view.jpeg_cache = None;
-                    view.inputs = vec![path];
-                    view.reset_result(cx);
-                });
-            }));
         let dest_btn = ui::outline_button("redact-dest", t("选择…", "Choose…"), busy, cx).on_click(
             cx.listener(|_, _, window, cx| {
                 pick_folder(window, cx, |view: &mut Self, path, _, cx| {
@@ -421,55 +412,18 @@ impl Render for Redaction {
             }),
         );
 
-        let mut io_section = card(cx)
-            .child(
-                field(t("待处理媒体", "Source media"), cx)
+        let io_section = card(cx).child(self.source_field(busy, cx)).child(
+            field(t("输出文件夹", "Output folder"), cx).child(
+                ui::field_row(cx)
                     .child(ui::path_display(
-                        input_summary,
-                        t(
-                            "未选择照片、视频或文件夹",
-                            "No photos, videos, or folder chosen",
-                        ),
+                        self.destination.as_ref().map(|p| p.display().to_string()),
+                        t("选择导出目录", "Choose destination folder"),
                         None,
                         cx,
                     ))
-                    .child(ui::field_row(cx).child(files_btn).child(folder_btn)),
-            )
-            .child(
-                field(t("输出文件夹", "Output folder"), cx).child(
-                    ui::field_row(cx)
-                        .child(ui::path_display(
-                            self.destination.as_ref().map(|p| p.display().to_string()),
-                            t("选择导出目录", "Choose destination folder"),
-                            None,
-                            cx,
-                        ))
-                        .child(dest_btn),
-                ),
-            );
-        if self.inputs.len() > 1 {
-            let preview_names: Vec<String> = self
-                .inputs
-                .iter()
-                .take(3)
-                .map(|p| {
-                    p.file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| p.display().to_string())
-                })
-                .collect();
-            let suffix = if self.inputs.len() > 3 {
-                format!(" … (+{})", self.inputs.len() - 3)
-            } else {
-                String::new()
-            };
-            io_section = io_section.child(help_line(
-                format!("{}{suffix}", preview_names.join(", ")),
-                Tone::Quiet,
-                cx,
-            ));
-        }
-
+                    .child(dest_btn),
+            ),
+        );
         // ── Section 2: Metadata policy ──────────────────────────────────────────
         let meta_entity = entity.clone();
         let meta_mode = ui::segmented(
@@ -744,7 +698,16 @@ impl Render for Redaction {
         );
 
         // ── Right live preview canvas ───────────────────────────────────────────
-        let mut toolbar_left = h_flex().gap(tokens.px("space-2")).items_center().child(
+        let mut toolbar_left = h_flex().gap(tokens.px("space-2")).items_center();
+        if self.sample.is_none() && self.first_listed().is_some() {
+            toolbar_left = toolbar_left.child(
+                ui::outline_button("redact-first", t("预览首项", "Preview first"), busy, cx)
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.preview(false, None, window, cx)),
+                    ),
+            );
+        }
+        toolbar_left = toolbar_left.child(
             ui::outline_button(
                 "redact-preview",
                 if self.preview_stop.is_some() {
@@ -754,7 +717,7 @@ impl Render for Redaction {
                 } else {
                     t("选择样片预览…", "Preview a sample…")
                 },
-                self.stop.is_some(),
+                self.stop.is_some() || matches!(self.source, Source::Reading(_)),
                 cx,
             )
             .on_click(cx.listener(|view, _, window, cx| view.preview(true, None, window, cx))),
@@ -1041,10 +1004,11 @@ impl Render for Redaction {
             .map(|dir| format!("FFmpeg: {dir}"))
             .unwrap_or_else(|| t("FFmpeg：自动查找", "FFmpeg: auto-detect").into());
         let running = self.stop.is_some();
+        let selected_count = self.source.paths(self.gps_only).len();
         let ready = !busy
             && !pending
             && active_draw.is_none()
-            && !self.inputs.is_empty()
+            && selected_count > 0
             && self.destination.is_some();
         let (bar_tone, bar_title, bar_detail) = if running {
             let detail = self
@@ -1057,6 +1021,13 @@ impl Render for Redaction {
                 t("正在导出媒体副本…", "Exporting media copies…").to_owned(),
                 detail,
             )
+        } else if let Some(message) = self.source.notice(self.gps_only) {
+            let tone = if matches!(self.source, Source::Reading(_)) {
+                BarTone::Idle
+            } else {
+                BarTone::Warning
+            };
+            (tone, message.to_owned(), ffmpeg_status)
         } else if pending {
             let hint = if draft.is_some() {
                 t("请先应用修改后的区域。", "Apply the edited region first.")
@@ -1085,7 +1056,7 @@ impl Render for Redaction {
                 format!(
                     "{} {} {}",
                     t("就绪：将处理", "Ready:"),
-                    count(self.inputs.len()),
+                    count(selected_count),
                     t("项输入", "input(s)")
                 ),
                 ffmpeg_status,

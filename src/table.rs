@@ -1,8 +1,9 @@
-//! CSV readers for the capture, extraction and browsing previews.
+//! CSV readers for the capture, extraction, redaction and browsing previews.
 
+use crate::i18n::t;
 use serval_core::deployment::{self, Candidates, Level};
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Tags Serval leaves out of capture analysis unless `--no-exclude` is given.
 pub const DEFAULT_EXCLUDED: &[&str] = &["Blank", "Useless data", "Unidentified", "Unknown", "Blur"];
@@ -32,6 +33,101 @@ fn header_index(headers: &csv::StringRecord, name: &str) -> Option<usize> {
     headers
         .iter()
         .position(|h| h.trim_start_matches('\u{feff}') == name)
+}
+
+pub fn list_path_column(headers: &csv::StringRecord) -> Result<usize, String> {
+    let mut seen = HashSet::new();
+    for name in headers {
+        if !seen.insert(name.trim_start_matches('\u{feff}')) {
+            return Err(format!(
+                "{}: {name}",
+                t("清单列名重复", "Duplicate list column")
+            ));
+        }
+    }
+    header_index(headers, "path")
+        .ok_or_else(|| t("清单缺少 path 列", "The list needs a path column").into())
+}
+
+pub fn list_path(record: &csv::StringRecord, column: usize, row: usize) -> Result<&str, String> {
+    let file = record.get(column).unwrap_or_default();
+    if file.trim().is_empty() {
+        return Err(format!(
+            "{} {row}",
+            t("path 为空，行号", "Empty path at row")
+        ));
+    }
+    Ok(file)
+}
+
+#[derive(Debug)]
+pub struct RedactionList {
+    // Keep the GPS matches first so changing scope never copies or rescans a large table.
+    pub files: Vec<PathBuf>,
+    pub gps_count: Option<usize>,
+    pub failed: usize,
+    pub unsupported: usize,
+}
+
+impl RedactionList {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let base = path.parent().unwrap_or(Path::new("."));
+        let mut reader = csv::Reader::from_path(path).map_err(read_error)?;
+        let headers = reader.headers().map_err(read_error)?;
+        let column = list_path_column(headers)?;
+        let status = header_index(headers, "read_status");
+        let gps = header_index(headers, "latitude").zip(header_index(headers, "longitude"));
+        let mut paths = BTreeMap::new();
+        let mut failed = 0;
+        let mut unsupported = 0;
+        for (index, row) in reader.records().enumerate() {
+            let row = row.map_err(read_error)?;
+            if status.and_then(|i| row.get(i)) == Some("failed") {
+                failed += 1;
+                continue;
+            }
+            let file = base.join(list_path(&row, column, index + 2)?);
+            if !maze_serval_gpui::redaction::export::supported(&file) {
+                unsupported += 1;
+                continue;
+            }
+            let has_gps = gps.is_some_and(|(lat, lon)| {
+                let number = |i| row.get(i)?.trim().parse::<f64>().ok();
+                let (Some(latitude), Some(longitude)) = (number(lat), number(lon)) else {
+                    return false;
+                };
+                latitude.abs() <= 90.0
+                    && longitude.abs() <= 180.0
+                    && (latitude != 0.0 || longitude != 0.0)
+            });
+            *paths.entry(file).or_insert(false) |= has_gps;
+        }
+        let mut files = Vec::with_capacity(paths.len());
+        let mut others = Vec::new();
+        for (path, has_gps) in paths {
+            if has_gps {
+                files.push(path);
+            } else {
+                others.push(path);
+            }
+        }
+        let gps_count = gps.map(|_| files.len());
+        files.append(&mut others);
+        Ok(Self {
+            files,
+            gps_count,
+            failed,
+            unsupported,
+        })
+    }
+
+    pub fn selected(&self, gps_only: bool) -> &[PathBuf] {
+        if gps_only {
+            &self.files[..self.gps_count.unwrap_or(0)]
+        } else {
+            &self.files
+        }
+    }
 }
 
 impl TagTable {
@@ -431,5 +527,41 @@ mod tests {
         ];
         assert_eq!(detect_level(paths), Some(4));
         assert_eq!(parse_time("1970-01-02 00:01:05"), Some(86_400 + 65));
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::RedactionList;
+
+    #[test]
+    fn gps_selection_uses_valid_media_rows_and_deduplicates_labels() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("tags.csv");
+        std::fs::write(
+            &csv,
+            concat!(
+                "\u{feff}path,latitude,longitude,read_status\n",
+                "\"a,1.JPG\",,,succeeded\n",
+                "\"a,1.JPG\",0,-73.25,succeeded\n",
+                "b.mp4,0,0,succeeded\n",
+                "c.jpeg,90,0,succeeded\n",
+                "bad.jpg,3,4,failed\n",
+                "d.jpg.xmp,3,4,succeeded\n",
+                "e.jpg,NaN,4,\nf.jpg,4,181,\ng.jpg,91,1,\nh.jpg,1,,\n"
+            ),
+        )
+        .unwrap();
+        let list = RedactionList::read(&csv).unwrap();
+        assert_eq!((list.failed, list.unsupported, list.files.len()), (1, 1, 7));
+        assert_eq!(
+            list.selected(true),
+            [dir.path().join("a,1.JPG"), dir.path().join("c.jpeg")]
+        );
+        std::fs::write(&csv, "path\na.mp4\n").unwrap();
+        let list = RedactionList::read(&csv).unwrap();
+        assert_eq!(list.gps_count, None);
+        assert!(list.selected(true).is_empty());
+        assert_eq!(list.selected(false).len(), 1);
     }
 }

@@ -21,7 +21,6 @@ use crate::settings::{Appearance, Settings};
 use crate::theme;
 use crate::theme::TokensExt;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::theme::ThemeMode;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, StyledExt, TitleBar, h_flex, v_flex};
@@ -1210,7 +1209,7 @@ impl Waxbill {
         let step =
             |id: &'static str, label: &'static str, screen: ScreenId, cx: &mut Context<Self>| {
                 let table = table.to_string_lossy().into_owned();
-                Button::new(id).outline().label(label).on_click(cx.listener(
+                crate::ui::outline_button(id, label, false, cx).on_click(cx.listener(
                     move |this, _, window, cx| {
                         // A screen whose own command is running keeps its form as it is.
                         if this.running_screen() != Some(screen) {
@@ -1219,6 +1218,9 @@ impl Waxbill {
                                 ScreenId::Capture => this
                                     .capture
                                     .update(cx, |form, cx| form.set_csv(table, window, cx)),
+                                ScreenId::Redaction => this
+                                    .redaction
+                                    .update(cx, |form, cx| form.set_list(table.into(), cx)),
                                 ScreenId::Extract => this
                                     .extract
                                     .update(cx, |form, cx| form.set_csv(table, window, cx)),
@@ -1253,6 +1255,18 @@ impl Waxbill {
                     ScreenId::Extract,
                     cx,
                 ))
+                .when(
+                    run.outcome == Outcome::Finished
+                        && !run.args.iter().any(|arg| arg == "-x" || arg == "--xmp"),
+                    |row| {
+                        row.child(step(
+                            "next-redact",
+                            t("媒体脱敏", "Media redaction"),
+                            ScreenId::Redaction,
+                            cx,
+                        ))
+                    },
+                )
                 .child(step(
                     "next-browse",
                     t("查看媒体", "View media"),

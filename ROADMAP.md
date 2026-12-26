@@ -13,6 +13,9 @@ Rules:
 
 ## Agent Work
 
+- [x] Select JPEG and MP4 paths from a CSV or Read tags output and filter by GPS coordinates.
+  Checked the Linux handoff, both selection scopes and re-reading exported media with Serval.
+
 - [x] Save named picture regions and improve small, edge-aligned mask and crop selection.
   Checked JPEG to MP4 preset reuse across launches, edge drags and both crop lines with the Linux GPUI driver.
 
