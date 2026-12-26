@@ -27,18 +27,21 @@ pub struct TagTable {
     pub has_events: bool,
 }
 
+fn header_index(headers: &csv::StringRecord, name: &str) -> Option<usize> {
+    // csv-core consumes a file BOM. A marker inside a quoted header is field data.
+    headers
+        .iter()
+        .position(|h| h.trim_start_matches('\u{feff}') == name)
+}
+
 impl TagTable {
     pub fn read(path: &Path) -> Result<TagTable, String> {
         let mut reader = csv::ReaderBuilder::new()
             .flexible(true)
             .from_path(path)
             .map_err(read_error)?;
-        let headers = reader.headers().map_err(read_error)?.clone();
-        let column = |name: &str| {
-            headers
-                .iter()
-                .position(|h| h.trim_start_matches('\u{feff}') == name)
-        };
+        let headers = reader.headers().map_err(read_error)?;
+        let column = |name: &str| header_index(headers, name);
         let camtrap_dp = column("eventStart").is_some() && column("deploymentID").is_some();
         let read_status = column("read_status");
         let event_id = column("event_id");
@@ -144,7 +147,7 @@ impl CaptureTable {
             .from_path(path)
             .map_err(read_error)?;
         let headers = reader.headers().map_err(read_error)?;
-        let column = |name: &str| headers.iter().position(|h| h == name);
+        let column = |name: &str| header_index(headers, name);
         let path = column("path");
         let id = column("deploymentID");
         let camtrap_dp = id.is_some() && column("eventStart").is_some();
@@ -383,7 +386,7 @@ mod tests {
     #[test]
     fn capture_keeps_repeated_camera_names_separate_across_quarters() {
         let mut table = preview(
-            "path,deploymentID,read_status\n\
+            "\u{feff}path,deploymentID,read_status\n\
             data/Q1/A001/DCIM/a.jpg,,succeeded\n\
             data/Q1/A002/DCIM/b.jpg, ,succeeded\n\
             data/Q2/A001/DCIM/c.jpg,,succeeded\n\
@@ -400,7 +403,7 @@ mod tests {
 
     #[test]
     fn capture_exposes_deeper_folders_and_skips_short_rows() {
-        let mut table = preview("path\norphan.jpg\ndata/Q1/A001/a.jpg\n");
+        let mut table = preview("\"\u{feff}path\"\norphan.jpg\ndata/Q1/A001/a.jpg\n");
         let levels = table.paths.as_ref().unwrap();
         assert_eq!(levels.selected, None);
         assert_eq!(levels.sample, "data/Q1/A001/a.jpg");
