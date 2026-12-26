@@ -13,6 +13,9 @@ Rules:
 
 ## Agent Work
 
+- [x] Save named picture regions and improve small, edge-aligned mask and crop selection.
+  Checked JPEG to MP4 preset reuse across launches, edge drags and both crop lines with the Linux GPUI driver.
+
 - [x] Preview, clean and restore XMP backup batches through Serval in Maintenance tools.
   Checked the Linux UI with clean all, one batch, restore, stale inventories and a previous Serval build.
 

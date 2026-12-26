@@ -1,4 +1,7 @@
 //! Tools → Media redaction. A local job independent of the Serval binary.
+mod presets;
+mod region;
+
 use crate::i18n::{count, t};
 use crate::run_bar::{Bar, Tone as BarTone, run_bar};
 use crate::screens::form::{Tone, card, field, help_line, pick_folder};
@@ -6,9 +9,16 @@ use crate::scroll_area::with_scrollbar;
 use crate::settings::Settings;
 use crate::theme::TokensExt;
 use crate::ui;
-use gpui_kit::component::{ActiveTheme as _, StyledExt, h_flex, input::InputState, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, StyledExt, h_flex,
+    input::{InputEvent, InputState},
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use maze_serval_gpui::redaction::{export, picture::Picture, video};
+use presets::Presets;
+use region::{clamp_point, mask_bounds, parse_region, percentages, selection};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,13 +45,15 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Default)]
 pub struct Redaction {
     inputs: Vec<PathBuf>,
     destination: Option<PathBuf>,
     metadata: maze_serval_gpui::redaction::labels::Metadata,
     picture: Picture,
-    custom: Option<Entity<InputState>>,
+    custom: Entity<InputState>,
+    preset_name: Entity<InputState>,
+    presets: Option<Presets>,
+    _subscriptions: [Subscription; 2],
     pub(crate) stop: Option<Arc<AtomicBool>>,
     status: Option<(BarTone, String)>,
     preview: Option<Preview>,
@@ -56,16 +68,54 @@ pub struct Redaction {
 
 impl Redaction {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let custom =
+            cx.new(|cx| InputState::new(window, cx).placeholder("0, 3   /   10, 90, 40, 100"));
+        let preset_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("预设名称", "Preset name")));
+        let subscriptions = [&custom, &preset_name].map(|input| {
+            cx.subscribe(input, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+        });
         Self {
-            custom: Some(
-                cx.new(|cx| InputState::new(window, cx).placeholder("0, 3   /   10, 90, 40, 100")),
-            ),
-            ..Default::default()
+            custom,
+            preset_name,
+            presets: Presets::load(cx),
+            _subscriptions: subscriptions,
+            inputs: Vec::new(),
+            destination: None,
+            metadata: Default::default(),
+            picture: Picture::Unchanged,
+            stop: None,
+            status: None,
+            preview: None,
+            drag: None,
+            preview_stop: None,
+            jpeg_cache: None,
+            sample: None,
+            moment: Default::default(),
+            failures: Vec::new(),
+            left_scroll: ScrollHandle::new(),
         }
     }
-    fn save_picture(&mut self, picture: Picture, cx: &mut Context<Self>) {
+
+    pub fn example(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.sample = Some(path);
+        self.preview(false, None, window, cx);
+    }
+
+    fn apply_picture(&mut self, picture: Picture, window: &mut Window, cx: &mut Context<Self>) {
         self.picture = picture;
-        self.reset_result(cx);
+        self.custom.update(cx, |input, cx| {
+            input.set_value(percentages(picture), window, cx)
+        });
+        if self.sample.is_some() {
+            self.preview(false, None, window, cx);
+        } else {
+            self.reset_result(cx);
+        }
     }
     fn reset_result(&mut self, cx: &mut Context<Self>) {
         if let Some(stop) = self.preview_stop.take() {
@@ -520,7 +570,14 @@ impl Render for Redaction {
             top: 0,
             bottom: 300,
         };
-        let preset_index = if self.picture == Picture::Unchanged {
+        let active_draw = self.preview.as_ref().and_then(|p| p.draw);
+        let text = self.custom.read(cx).value();
+        let draft = parse_region(&text);
+        let pending =
+            draft != Some(self.picture) && !(text.is_empty() && self.picture == Picture::Unchanged);
+        let preset_index = if pending || active_draw.is_some() {
+            usize::MAX
+        } else if self.picture == Picture::Unchanged {
             0
         } else if self.picture == crop_3 {
             1
@@ -537,9 +594,9 @@ impl Render for Redaction {
             preset_index,
             busy,
             cx,
-            move |idx, _, cx| {
+            move |idx, window, cx| {
                 let next = if idx == 0 { Picture::Unchanged } else { crop_3 };
-                pic_entity.update(cx, |view, cx| view.save_picture(next, cx));
+                pic_entity.update(cx, |view, cx| view.apply_picture(next, window, cx));
             },
         );
         let rule = match self.picture {
@@ -558,56 +615,46 @@ impl Render for Redaction {
                 bottom,
             } => format!(
                 "{} ({:.2}%, {:.2}%) – ({:.2}%, {:.2}%)",
-                t("当前规则：遮挡", "Rule: mask"),
+                t("遮挡", "Mask"),
                 f32::from(left) / 100.,
                 f32::from(top) / 100.,
                 f32::from(right) / 100.,
                 f32::from(bottom) / 100.
             ),
         };
-        let mut picture_section =
-            card(cx).child(field(t("画面处理", "Picture edit"), cx).child(picture_preset));
-        if let Some(custom) = &self.custom {
-            picture_section = picture_section
-                .child(
-                    ui::field_row(cx)
-                        .child(div().flex_1().min_w_0().child(ui::text_input(
-                            custom, busy, cx,
-                        )))
-                        .child(
-                            ui::outline_button("apply-region", t("应用", "Apply"), busy, cx)
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    let text = view.custom.as_ref().unwrap().read(cx).value();
-                                    match parse_region(&text) {
-                                        Some(p) => view.save_picture(p, cx),
-                                        None => {
-                                            view.status = Some((
-                                                BarTone::Danger,
-                                                t(
-                                                    "请输入有效的 2 或 4 个百分比，以逗号分隔。",
-                                                    "Enter two or four valid comma-separated percentages.",
-                                                )
-                                                .into(),
-                                            ));
-                                            cx.notify();
-                                        }
-                                    }
-                                })),
-                        ),
-                )
-                .child(help_line(
-                    t(
-                        "自定义百分比：裁切填「上, 下」；遮挡填「左, 上, 右, 下」，或直接在右侧预览图上框选。",
-                        "Custom percentages: top, bottom for crop; left, top, right, bottom for mask — or draw on the right preview.",
-                    ),
-                    Tone::Quiet,
-                    cx,
-                ));
-        }
-        picture_section = picture_section
+        let apply = ui::outline_button(
+            "apply-region",
+            t("应用", "Apply"),
+            busy || draft.is_none() || !pending,
+            cx,
+        )
+        .on_click(cx.listener(move |view, _, window, cx| {
+            if let Some(rule) = draft {
+                view.apply_picture(rule, window, cx);
+            }
+        }));
+        let region_row = ui::field_row(cx)
             .child(
                 div()
-                    .text_size(tokens.px("text-sm"))
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::text_input(&self.custom, busy, cx)),
+            )
+            .child(apply);
+        let picture_section = card(cx)
+            .child(field(t("画面处理", "Picture edit"), cx).child(picture_preset))
+            .child(region_row)
+            .child(help_line(
+                t(
+                    "裁切填上、下百分比。遮挡填左、上、右、下百分比。",
+                    "Crop percentages use top, bottom. Mask percentages use left, top, right, bottom.",
+                ),
+                if pending && draft.is_none() { Tone::Danger } else { Tone::Quiet },
+                cx,
+            ))
+            .child(
+                div()
+                    .text_size(tokens.px("text-xs"))
                     .font_medium()
                     .child(rule.clone()),
             )
@@ -653,7 +700,8 @@ impl Render for Redaction {
             )
             .child(io_section)
             .child(metadata_section)
-            .child(picture_section);
+            .child(picture_section)
+            .child(self.preset_section(busy, pending || active_draw.is_some(), cx));
 
         if !self.failures.is_empty() {
             left_content = left_content.child(
@@ -696,7 +744,6 @@ impl Render for Redaction {
         );
 
         // ── Right live preview canvas ───────────────────────────────────────────
-        let active_draw = self.preview.as_ref().and_then(|p| p.draw);
         let mut toolbar_left = h_flex().gap(tokens.px("space-2")).items_center().child(
             ui::outline_button(
                 "redact-preview",
@@ -827,13 +874,13 @@ impl Render for Redaction {
                     },
                     move |_, area, window, _| {
                         if let Some((a, b)) = drag {
-                            let x1 = a.x.min(b.x);
-                            let y1 = a.y.min(b.y);
                             let selection = match draw {
-                                Draw::Mask => Bounds::new(
-                                    point(x1, y1),
-                                    size(a.x.max(b.x) - x1, a.y.max(b.y) - y1),
-                                ),
+                                Draw::Mask => {
+                                    let Some(rect) = mask_bounds(area, a, b) else {
+                                        return;
+                                    };
+                                    rect
+                                }
                                 Draw::Top => Bounds::new(
                                     area.origin,
                                     size(area.size.width, b.y - area.origin.y),
@@ -843,7 +890,14 @@ impl Render for Redaction {
                                     size(area.size.width, area.bottom() - b.y),
                                 ),
                             };
-                            window.paint_quad(fill(selection, rgba(0x000000a0)));
+                            window.paint_quad(quad(
+                                selection,
+                                px(0.),
+                                rgba(0x000000a0),
+                                px(1.),
+                                rgb(0xffffff),
+                                BorderStyle::Solid,
+                            ));
                         }
                     },
                 )
@@ -851,40 +905,42 @@ impl Render for Redaction {
                 .size_full();
                 let start = bounds.clone();
                 let movement = bounds.clone();
-                let draw_hint = match draw {
-                    Draw::Top => t(
-                        "点击水印下沿，移除该线上方的全部画面",
-                        "Click below the watermark to crop everything above",
-                    ),
-                    Draw::Bottom => t(
-                        "点击水印上沿，移除该线下方的全部画面",
-                        "Click above the watermark to crop everything below",
-                    ),
-                    Draw::Mask => t(
-                        "在画面上拖出矩形，框内将填充为纯黑",
-                        "Drag a rectangle on the frame to mask it in black",
-                    ),
+                let finish = move |view: &mut Self,
+                                   e: &MouseUpEvent,
+                                   window: &mut Window,
+                                   cx: &mut Context<Self>| {
+                    let Some((start, _)) = view.drag.take() else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    if let Some(rule) =
+                        selection(draw, view.picture, bounds.get(), start, e.position)
+                    {
+                        view.apply_picture(rule, window, cx);
+                    } else {
+                        if draw != Draw::Mask {
+                            view.status = Some((
+                                BarTone::Danger,
+                                t(
+                                    "上下裁线之间需要保留画面。",
+                                    "Leave space between the two crop lines.",
+                                )
+                                .into(),
+                            ));
+                        }
+                        cx.notify();
+                    }
                 };
                 picture = picture
+                    .cursor(CursorStyle::Crosshair)
                     .child(overlay)
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(tokens.px("space-3"))
-                            .left(tokens.px("space-3"))
-                            .px(tokens.px("space-3"))
-                            .py(tokens.px("space-1"))
-                            .rounded(tokens.px("radius-sm"))
-                            .bg(rgba(0x191c1ed8))
-                            .text_size(tokens.px("text-xs"))
-                            .text_color(rgb(0xf4f2ed))
-                            .child(draw_hint),
-                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |v, e: &MouseDownEvent, _, cx| {
-                            if start.get().contains(&e.position) {
-                                v.drag = Some((e.position, e.position));
+                            let area = start.get();
+                            if draw == Draw::Mask || area.contains(&e.position) {
+                                let p = clamp_point(area, e.position);
+                                v.drag = Some((p, p));
                                 cx.notify();
                             }
                         }),
@@ -895,61 +951,8 @@ impl Render for Redaction {
                             cx.notify();
                         }
                     }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |v, e: &MouseUpEvent, window, cx| {
-                            if let Some((a, _)) = v.drag.take() {
-                                let area = bounds.get();
-                                let b = clamp_point(area, e.position);
-                                let x = |p: Pixels| {
-                                    ((p - area.left()) / area.size.width * 10000.).round() as u16
-                                };
-                                let y = |p: Pixels| {
-                                    ((p - area.top()) / area.size.height * 10000.).round() as u16
-                                };
-                                let rule = match draw {
-                                    Draw::Mask if x(a.x) != x(b.x) && y(a.y) != y(b.y) => {
-                                        Some(Picture::Mask {
-                                            left: x(a.x.min(b.x)),
-                                            top: y(a.y.min(b.y)),
-                                            right: x(a.x.max(b.x)),
-                                            bottom: y(a.y.max(b.y)),
-                                        })
-                                    }
-                                    Draw::Top if y(b.y) < 10000 => Some(Picture::Crop {
-                                        top: y(b.y),
-                                        bottom: 0,
-                                    }),
-                                    Draw::Bottom if y(b.y) > 0 => Some(Picture::Crop {
-                                        top: 0,
-                                        bottom: 10000 - y(b.y),
-                                    }),
-                                    _ => None,
-                                };
-                                if let Some(rule) = rule {
-                                    v.save_picture(rule, cx);
-                                    v.preview(false, None, window, cx);
-                                    v.status = Some((
-                                        BarTone::Idle,
-                                        t(
-                                            "已保存选区，正在预览当前规则。",
-                                            "Selection saved; previewing the current rule.",
-                                        )
-                                        .into(),
-                                    ));
-                                } else {
-                                    cx.notify();
-                                }
-                            }
-                        }),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(|v, _, _, cx| {
-                            v.drag = None;
-                            cx.notify();
-                        }),
-                    );
+                    .on_mouse_up(MouseButton::Left, cx.listener(finish.clone()))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(finish));
             }
             picture
         } else {
@@ -984,6 +987,20 @@ impl Render for Redaction {
             .or_else(|| self.sample.as_ref().map(|p| p.display().to_string()))
             .unwrap_or_else(|| t("未加载样片", "No sample loaded").into());
 
+        let draw_hint = active_draw.map(|draw| match draw {
+            Draw::Top => t(
+                "点击水印下沿，裁掉上方画面",
+                "Click below the watermark to crop the top",
+            ),
+            Draw::Bottom => t(
+                "点击水印上沿，裁掉下方画面",
+                "Click above the watermark to crop the bottom",
+            ),
+            Draw::Mask => t(
+                "拖动框选黑色遮挡区域，可拖出画面贴边",
+                "Drag to mask. Drag past the frame to reach its edge.",
+            ),
+        });
         let right_canvas = v_flex()
             .flex_1()
             .min_w_0()
@@ -1010,8 +1027,11 @@ impl Render for Redaction {
                     .gap(tokens.px("space-3"))
                     .text_size(tokens.px("text-xs"))
                     .text_color(cx.theme().muted_foreground)
-                    .child(div().flex_1().min_w_0().truncate().child(sample_caption))
-                    .child(div().flex_shrink_0().child(rule)),
+                    .when_some(draw_hint, |row, hint| row.child(hint))
+                    .when(draw_hint.is_none(), |row| {
+                        row.child(div().flex_1().min_w_0().truncate().child(sample_caption))
+                            .child(div().flex_shrink_0().child(rule))
+                    }),
             );
 
         // ── Bottom unified Run Bar ──────────────────────────────────────────────
@@ -1021,7 +1041,11 @@ impl Render for Redaction {
             .map(|dir| format!("FFmpeg: {dir}"))
             .unwrap_or_else(|| t("FFmpeg：自动查找", "FFmpeg: auto-detect").into());
         let running = self.stop.is_some();
-        let ready = !busy && !self.inputs.is_empty() && self.destination.is_some();
+        let ready = !busy
+            && !pending
+            && active_draw.is_none()
+            && !self.inputs.is_empty()
+            && self.destination.is_some();
         let (bar_tone, bar_title, bar_detail) = if running {
             let detail = self
                 .status
@@ -1033,8 +1057,28 @@ impl Render for Redaction {
                 t("正在导出媒体副本…", "Exporting media copies…").to_owned(),
                 detail,
             )
+        } else if pending {
+            let hint = if draft.is_some() {
+                t("请先应用修改后的区域。", "Apply the edited region first.")
+            } else {
+                t(
+                    "请检查区域百分比，或选择画面处理方式。",
+                    "Check the percentages or choose a picture rule.",
+                )
+            };
+            (BarTone::Warning, hint.to_owned(), ffmpeg_status)
         } else if let Some((tone, text)) = &self.status {
             (*tone, text.clone(), ffmpeg_status)
+        } else if active_draw.is_some() {
+            (
+                BarTone::Idle,
+                t(
+                    "完成选区，或点「预览当前规则」退出。",
+                    "Finish drawing or click Preview rule to exit.",
+                )
+                .to_owned(),
+                ffmpeg_status,
+            )
         } else if ready {
             (
                 BarTone::Idle,
@@ -1113,32 +1157,6 @@ impl Render for Redaction {
     }
 }
 
-fn parse_region(text: &str) -> Option<Picture> {
-    let values: Vec<u16> = text
-        .replace('，', ",")
-        .split(',')
-        .map(|s| {
-            let v = s.trim().trim_end_matches('%').parse::<f64>().ok()?;
-            (0.0..=100.0)
-                .contains(&v)
-                .then(|| (v * 100.).round() as u16)
-        })
-        .collect::<Option<_>>()?;
-    match values.as_slice() {
-        [top, bottom] if u32::from(*top) + u32::from(*bottom) < 10000 => Some(Picture::Crop {
-            top: *top,
-            bottom: *bottom,
-        }),
-        [left, top, right, bottom] if left < right && top < bottom => Some(Picture::Mask {
-            left: *left,
-            top: *top,
-            right: *right,
-            bottom: *bottom,
-        }),
-        _ => None,
-    }
-}
-
 fn report_tone(cancelled: bool, error_count: usize) -> BarTone {
     if error_count > 0 {
         BarTone::Warning
@@ -1147,13 +1165,6 @@ fn report_tone(cancelled: bool, error_count: usize) -> BarTone {
     } else {
         BarTone::Success
     }
-}
-
-fn clamp_point(bounds: Bounds<Pixels>, p: Point<Pixels>) -> Point<Pixels> {
-    point(
-        p.x.clamp(bounds.left(), bounds.right()),
-        p.y.clamp(bounds.top(), bounds.bottom()),
-    )
 }
 
 #[cfg(test)]

@@ -249,7 +249,13 @@ impl Waxbill {
                 app.handoff = Some(crate::writeback_screen::Page::example());
                 app.serval = example_serval("0.8.3-rc.2", "serval");
             }
-            Some("media-redaction") => app.screen = ScreenId::Redaction,
+            Some("media-redaction") => {
+                app.screen = ScreenId::Redaction;
+                if let Some(sample) = launch.open {
+                    app.redaction
+                        .update(cx, |view, cx| view.example(sample, window, cx));
+                }
+            }
             Some(state @ ("volunteer-progress" | "extract-events")) => {
                 let path = launch.open.unwrap_or_else(|| {
                     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

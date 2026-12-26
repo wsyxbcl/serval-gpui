@@ -54,6 +54,8 @@ Waxbill uses two layout archetypes defined by `ui::PageLayout`:
    - Sticky bottom Run Bar (`--runbar-h`) whose inner content aligns to the same `--content-max-w` (`920px`) center axis.
 2. **`SplitWorkspace` (Media Redaction only — screens with a live visual canvas)**:
    - Left scrollable control rail (`--split-panel-w`, `380px`) + right elastic live preview & draw canvas (`--preview-canvas`).
+   - Picture controls and named regions stay in the scrollable rail. Drawing instructions and
+     selection values stay outside the frame. See [picture regions](redaction.md).
    - Full-width unified bottom Run Bar (`导出媒体副本` as the sole primary button, `FFmpeg 目录…` as secondary).
 
 Rules:

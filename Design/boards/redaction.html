@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Waxbill · Picture regions</title>
+<link rel="stylesheet" href="components.css">
+<style>
+.workspace { display:flex; flex:1; min-height:0; }
+.rail { width:var(--split-panel-w); background:var(--surface); border-right:1px solid var(--border); overflow:auto; padding:var(--space-5); }
+.preview { display:flex; flex:1; flex-direction:column; gap:var(--space-3); padding:var(--space-5); background:var(--preview-canvas); }
+.frame { flex:1; background:var(--foreground); display:flex; align-items:center; }
+.picture { width:100%; aspect-ratio:4/3; background:var(--muted); display:flex; align-items:end; }
+.strip { width:100%; background:var(--secondary); font-family:var(--font-mono); }
+.mask { background:black; display:inline-block; width:24%; height:1.2em; margin-left:16%; }
+.rail .field { margin-bottom:var(--space-3); }
+.rail .card { padding:var(--space-3) 0; }
+.tools { display:flex; align-items:center; gap:var(--space-2); flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<h1 class="board">Media redaction · Picture regions</h1>
+<div class="state" data-state="media-redaction">
+<div class="state-label">media-redaction <code>画面处理和区域预设 · 左栏滚动至当前规则</code></div>
+<div class="window" data-active="redaction">
+<div class="main">
+  <div class="workspace">
+    <div class="rail">
+      <h2 class="screen-title">媒体脱敏</h2>
+      <p class="help">媒体、输出及元数据策略沿用当前批次设置。</p>
+      <div class="card">
+        <div class="field"><label>画面处理</label><span class="segmented"><span>保留画面</span><span>裁去底部 3%</span></span></div>
+        <div class="field"><div class="path-input"><div class="input">16, 97, 40, 100</div><span class="btn">应用</span></div>
+        <div class="help">裁切填上、下百分比。遮挡填左、上、右、下百分比。</div></div>
+        <div>当前规则　遮挡 (16%, 97%) – (40%, 100%)</div>
+      </div>
+      <div class="card">
+        <div class="field"><label>区域预设</label><div class="path-input"><div class="input">相机 A · 照片</div><span class="btn">保存</span></div></div>
+        <div class="tools"><span style="flex:1">相机 A · 视频</span><span class="btn">套用</span><span class="btn">删除</span></div>
+        <div class="help">仅保存画面区域，不改变元数据设置。</div>
+      </div>
+    </div>
+    <div class="preview">
+      <div class="tools"><span class="btn">更换样片…</span><span class="btn">预览当前规则</span>
+      <span class="segmented"><span>框选遮挡</span><span>裁顶</span><span>裁底</span></span></div>
+      <div class="frame"><div class="picture"><div class="strip"><span class="mask"></span>　2026-12-26 12:30:00</div></div></div>
+      <div class="help">IMG_0123.jpg　　　遮挡 (16%, 97%) – (40%, 100%)</div>
+    </div>
+  </div>
+  <div class="runbar"><div class="status">FFmpeg 自动查找</div><span class="btn">FFmpeg 目录…</span><span class="btn primary wide">导出媒体副本</span></div>
+</div></div>
+<div class="state-note">A saved region applies only on request. In draw mode the hint sits outside the frame. Drag beyond a boundary to reach the last pixel.</div>
+</div>
+<script src="components.js"></script>
+</body></html>
