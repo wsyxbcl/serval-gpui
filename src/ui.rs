@@ -257,6 +257,24 @@ pub fn segmented(
     row
 }
 
+/// A single selectable row in a longer set of exclusive choices.
+pub fn radio_row(
+    id: impl Into<ElementId>,
+    label: String,
+    checked: bool,
+    disabled: bool,
+    cx: &App,
+    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Div {
+    h_flex().h(cx.tokens().px("field-h")).items_center().child(
+        gpui_kit::component::radio::Radio::new(id)
+            .label(label)
+            .checked(checked)
+            .disabled(disabled)
+            .on_change(on_change),
+    )
+}
+
 /// A 34px-aligned minimal native checkbox tinted with the Waxbill brand accent.
 /// Aligns cleanly on the same horizontal row as `segmented` and path inputs without extra boxes.
 pub fn checkbox<I, L, F>(

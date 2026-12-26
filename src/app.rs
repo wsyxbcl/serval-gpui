@@ -59,6 +59,7 @@ pub const DESIGN_STATES: &[&str] = &[
     "settings-unsupported",
     "capture-ready",
     "xmp-init",
+    "xmp-backups",
     "volunteer-progress",
     "media-redaction",
     "caracal-writeback",
@@ -93,6 +94,7 @@ pub struct Waxbill {
     pub(crate) progress: Entity<crate::progress::Progress>,
     browse: Entity<crate::browse::Browse>,
     update: Entity<UpdateForm>,
+    backups: Entity<crate::screens::backups::Backups>,
     pub(crate) handoff: Option<crate::writeback_screen::Page>,
     /// The choice in the conflicts dialog: skip, replace or rename (questions.md §3).
     pub(crate) conflict_choice: usize,
@@ -190,6 +192,7 @@ impl Waxbill {
             redaction: cx.new(|cx| crate::redaction_screen::Redaction::new(window, cx)),
             progress: cx.new(|_| Default::default()),
             update,
+            backups: cx.new(|cx| crate::screens::backups::Backups::new(window, cx)),
             conflict_choice: 0,
             id_species: None,
             serval: ServalStatus::Checking,
@@ -226,6 +229,11 @@ impl Waxbill {
             version: version.into(),
         };
         match design_state {
+            Some("xmp-backups") => {
+                app.screen = ScreenId::XmpBackups;
+                app.serval = example_serval("0.8.3", "serval");
+                app.backups.update(cx, |form, cx| form.example(window, cx));
+            }
             Some("xmp-init") => {
                 app.screen = ScreenId::XmpInit;
                 app.serval = example_serval("0.8.3", "serval");
@@ -426,6 +434,7 @@ impl Waxbill {
                 this.serval = status;
                 // The write preview needs Serval.
                 this.update.update(cx, |form, cx| form.recheck(cx));
+                this.backups.update(cx, |form, cx| form.refresh(cx));
                 cx.notify();
             });
             if run {
@@ -883,6 +892,7 @@ impl Waxbill {
             ScreenId::Extract => Some(Form::Extract(self.extract.clone())),
             ScreenId::Translate => Some(Form::Translate(self.translate.clone())),
             ScreenId::XmpUpdate => Some(Form::Update(self.update.clone())),
+            ScreenId::XmpBackups => Some(Form::Backups(self.backups.clone())),
             id if self.simple.contains_key(&id) => Some(Form::Simple(self.simple[&id].clone())),
             _ => None,
         }

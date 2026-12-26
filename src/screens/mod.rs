@@ -1,5 +1,6 @@
 //! The screens in the sidebar (Design/spec/shell.md §2) and what every command screen provides to the shell.
 
+pub mod backups;
 pub mod capture;
 pub mod extract;
 pub mod form;
@@ -27,6 +28,7 @@ pub enum ScreenId {
     XmpSync,
     Extract,
     XmpCopy,
+    XmpBackups,
     XmpRemove,
     Settings,
 }
@@ -50,11 +52,11 @@ pub fn groups() -> [(&'static str, &'static [ScreenId]); 3] {
 /// Lower-frequency maintenance tools tucked behind a collapsible disclosure in the sidebar.
 pub fn maintenance_items() -> &'static [ScreenId] {
     use ScreenId::*;
-    &[XmpSync, Translate, XmpCopy, XmpRemove]
+    &[XmpSync, Translate, XmpCopy, XmpBackups, XmpRemove]
 }
 
 impl ScreenId {
-    const ALL: [ScreenId; 15] = [
+    const ALL: [ScreenId; 16] = [
         ScreenId::Rename,
         ScreenId::Align,
         ScreenId::XmpInit,
@@ -68,6 +70,7 @@ impl ScreenId {
         ScreenId::XmpSync,
         ScreenId::Extract,
         ScreenId::XmpCopy,
+        ScreenId::XmpBackups,
         ScreenId::XmpRemove,
         ScreenId::Settings,
     ];
@@ -93,6 +96,7 @@ impl ScreenId {
             XmpSync => t("元数据同步", "Sync metadata"),
             Extract => t("媒体提取", "Copy media"),
             XmpCopy => t("XMP 导出", "Export XMP"),
+            XmpBackups => t("XMP 备份", "XMP backups"),
             XmpRemove => t("XMP 删除", "Remove XMP"),
             Settings => t("设置", "Settings"),
         }
@@ -114,6 +118,7 @@ impl ScreenId {
             XmpSync => IconName::ArrowLeftRight,
             Extract => IconName::Download,
             XmpCopy => IconName::Copy,
+            XmpBackups => IconName::ArchiveRestore,
             XmpRemove => IconName::Trash,
             Settings => IconName::Settings,
         }
@@ -139,6 +144,7 @@ pub struct Plan {
 /// A command screen's form, as the shell sees it.
 #[derive(Clone)]
 pub enum Form {
+    Backups(Entity<backups::Backups>),
     Observe(Entity<observe::ObserveForm>),
     Capture(Entity<capture::CaptureForm>),
     Extract(Entity<extract::ExtractForm>),
@@ -150,6 +156,10 @@ pub enum Form {
 impl Form {
     pub fn summary(&self, cx: &App) -> &'static str {
         match self {
+            Form::Backups(_) => t(
+                "按批次清理备份，或将整份 XMP 恢复到写入前的状态。",
+                "Clean up backups by batch or restore complete XMP sidecars to their previous state.",
+            ),
             Form::Simple(form) => form.read(cx).summary(),
             Form::Translate(_) => t(
                 "按物种名录变更物种名称（例如中文名、学名）。",
@@ -176,6 +186,7 @@ impl Form {
 
     pub fn plan(&self, cx: &App) -> Plan {
         match self {
+            Form::Backups(form) => form.read(cx).plan(cx),
             Form::Observe(form) => form.read(cx).plan(cx),
             Form::Capture(form) => form.read(cx).plan(cx),
             Form::Extract(form) => form.read(cx).plan(cx),
@@ -188,6 +199,7 @@ impl Form {
     /// Remember the form's values for the next launch (shell.md §3).
     pub fn remember(&self, cx: &mut App) {
         let (command, values) = match self {
+            Form::Backups(_) => return,
             Form::Observe(form) => ("observe", form.read(cx).values(cx)),
             Form::Capture(form) => ("capture", form.read(cx).values(cx)),
             Form::Extract(form) => ("extract", form.read(cx).values(cx)),
@@ -213,6 +225,13 @@ impl Form {
             };
         }
         match self {
+            Form::Backups(form) => form.update(cx, |form, cx| {
+                form.locked = locked;
+                if !locked {
+                    form.refresh(cx);
+                }
+                cx.notify();
+            }),
             Form::Observe(form) => lock!(form),
             Form::Capture(form) => lock!(form),
             Form::Extract(form) => lock!(form),
@@ -224,6 +243,7 @@ impl Form {
 
     pub fn view(&self) -> AnyView {
         match self {
+            Form::Backups(form) => form.clone().into(),
             Form::Observe(form) => form.clone().into(),
             Form::Capture(form) => form.clone().into(),
             Form::Extract(form) => form.clone().into(),

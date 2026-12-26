@@ -190,3 +190,13 @@ viewer → `set` with `expect`; "添加物种" on a selection → `add`; writing
   a terminal and checks no prompt is reached.
 
 The copied terminal command includes task options and conflict decisions. Waxbill supplies the global `--progress json` option when it starts Serval.
+
+## XMP backup management
+
+- `xmp backup list DIR --progress json` emits a `backup_inventory` event with a `snapshot` string and
+  a newest-first `batches` array. Each entry has an opaque `id` and a file `count`.
+- `xmp backup clean DIR [--batch ID]` selects one batch or all. `xmp backup restore DIR --batch ID`
+  selects one. Both preview by default. Waxbill adds `--apply --snapshot TOKEN` only after confirmation.
+  Serval checks the inventory again before changing files. File failures are reported separately.
+- Restore validates each saved packet and preserves its original bytes. Changed sidecars are backed
+  up in a new batch. The selected backup files remain available.

@@ -405,7 +405,12 @@ impl Run {
 pub fn plain_error(raw: &str) -> Option<&'static str> {
     let raw = raw.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| raw.contains(n));
-    Some(if has(&["os error 32", "being used by another process"]) {
+    Some(if has(&["backup list changed"]) {
+        t(
+            "备份清单有变化，未改动文件。请核对新清单后重新确认。",
+            "The backup list changed. No files were changed. Review the refreshed list and confirm again.",
+        )
+    } else if has(&["os error 32", "being used by another process"]) {
         t(
             "文件正被其他程序占用（例如在 Excel 中打开）。关闭后重新运行。",
             "A file is in use by another program (e.g. open in Excel). Close it and run again.",

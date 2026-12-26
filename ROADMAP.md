@@ -13,6 +13,9 @@ Rules:
 
 ## Agent Work
 
+- [x] Preview, clean and restore XMP backup batches through Serval in Maintenance tools.
+  Checked the Linux UI with clean all, one batch, restore, stale inventories and a previous Serval build.
+
 - [x] Keep full XMP initialization reports on by default and offer incremental creation with compatible Serval builds.
   Verified both modes and the older report-only command on Linux with the GPUI driver.
 

@@ -9,6 +9,7 @@ example data.
 
 | 中文 | English | Where |
 | --- | --- | --- |
+| 备份清单有变化，未改动文件。请核对新清单后重新确认。 | The backup list changed. No files were changed. Review the refreshed list and confirm again. | `run.rs:409` |
 | 运行 | Run | `app.rs:609` |
 | 选择程序后即可运行 | choose the program to run | `app.rs:617` |
 | Serval 版本过旧，请在设置中更换 | Serval is too old; change it in Settings | `app.rs:621` |
@@ -315,6 +316,38 @@ example data.
 | 已检查 {} 个文件，{} 个已与表格一致。表格中的值覆盖文件中的值，空白单元格不改动；每个文件保留一份原始备份。 | (format!, written per language) | `screens/update.rs:852` |
 | 还有 {} 个文件没有 XMP sidecar，将从媒体文件创建。 | (format!, written per language) | `screens/update.rs:865` |
 
+## XMP 备份 backups
+
+| 中文 | English | Where |
+| --- | --- | --- |
+|  份 |  backups | `screens/backups.rs:33` |
+| 无法启动 Serval。 | Cannot start Serval. | `screens/backups.rs:55` |
+| 无法解析备份清单。 | Invalid backup inventory. | `screens/backups.rs:64` |
+| 扫描失败。 | Scan failed. | `screens/backups.rs:71` |
+| 未收到备份清单。请检查 Serval 是否支持 XMP 备份。 | No inventory received. Check that Serval supports XMP backups. | `screens/backups.rs:72` |
+| 选择或拖入一个文件夹 | Choose or drop a folder | `screens/backups.rs:102` |
+| 请选择媒体文件夹 | Choose a media folder | `screens/backups.rs:217` |
+| 正在扫描备份… | Scanning backups… | `screens/backups.rs:218` |
+| 请检查文件夹和 Serval | Check the folder and Serval | `screens/backups.rs:220` |
+| 没有找到备份 | No backups found | `screens/backups.rs:223` |
+|  份备份 |  backups | `screens/backups.rs:232` |
+| 请先确认操作 | Confirm the operation first | `screens/backups.rs:234` |
+| 请选择要恢复的批次 | Select a batch to restore | `screens/backups.rs:237` |
+| 选择… | Choose… | `screens/backups.rs:273` |
+| 刷新 | Refresh | `screens/backups.rs:286` |
+| 媒体文件夹 | Media folder | `screens/backups.rs:292` |
+| 清理备份 | Clean up | `screens/backups.rs:318` |
+| 恢复 XMP | Restore XMP | `screens/backups.rs:318` |
+| 操作 | Action | `screens/backups.rs:332` |
+| 备份批次 | Backup batch | `screens/backups.rs:336` |
+| 全部批次 | All batches | `screens/backups.rs:342` |
+| 滚动列表查看更多批次。 | Scroll for more batches. | `screens/backups.rs:370` |
+| 将替换整份 XMP。当前版本有改动时会先备份，原备份仍保留。 | Replace complete sidecars. Changed versions are backed up first. The selected backups are kept. | `screens/backups.rs:392` |
+| 保留媒体和当前 XMP。即使原 XMP 已丢失，选中的备份也会永久删除。 | Media and current XMP files stay intact. Selected backups are deleted even if the original XMP is missing. | `screens/backups.rs:397` |
+| 找到 {n} 个批次，共 {m} 份备份 | (format!, written per language) | `screens/backups.rs:305` |
+| 确认从 {n} 份备份恢复 XMP | (fragment) | `screens/backups.rs:386` |
+| 确认永久删除 {n} 份备份 | (fragment) | `screens/backups.rs:387` |
+
 ## 媒体提取 extract
 
 | 中文 | English | Where |
@@ -473,6 +506,8 @@ example data.
 | 元数据同步 | Sync metadata | `screens/mod.rs:77` |
 | 媒体提取 | Copy media | `screens/mod.rs:78` |
 | XMP 导出 | Export XMP | `screens/mod.rs:79` |
+| XMP 备份 | XMP backups | `screens/mod.rs:99` |
+| 按批次清理备份，或将整份 XMP 恢复到写入前的状态。 | Clean up backups by batch or restore complete XMP sidecars to their previous state. | `screens/mod.rs:159` |
 | XMP 删除 | Remove XMP | `screens/mod.rs:80` |
 | 设置 | Settings | `screens/mod.rs:81` |
 | 按物种名录变更物种名称（例如中文名、学名）。 | Changes species names by a species list (e.g. to Chinese or scientific names). | `screens/mod.rs:129` |

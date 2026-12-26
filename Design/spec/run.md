@@ -100,3 +100,16 @@ The result area is kept until the next run of that screen starts, and is not res
   written there in the meantime stay. While the question is open nothing starts or stops, and the deletion
   removes only the run it was asked about.
 - Closing the window while a command runs asks "停止并退出 / 继续运行".
+
+## Backup batches
+
+Open **更多维护工具 → XMP 备份** ([board](../boards/backups.html)). Use the centered command form
+and shared 34px controls. Selecting a folder requests a read-only inventory from Serval in the
+background. A compact switch chooses cleanup or restore. Radio rows show the local write time,
+a distinguishing suffix and the number of backups. Older backups are grouped by timestamp.
+
+Cleanup initially selects all batches. Restore requires choosing one batch. Keep the affected
+count and the consequence beside a fresh confirmation checkbox. Only the bottom Run button
+executes changes. Changing the folder, program, operation or batch clears confirmation.
+Refresh the inventory after a run, including interruption and partial failure. Never persist
+a confirmation or a batch selection across launches.

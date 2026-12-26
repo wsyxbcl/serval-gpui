@@ -33,6 +33,7 @@ Three clean primary groups (no step numbers, no emojis) plus a collapsible **更
 | 更多维护工具 (collapsible) | 元数据同步 Sync metadata | `xmp sync` |
 | | 物种名替换 Translate species | `translate` |
 | | XMP 导出 Export XMP | `xmp copy` |
+| | XMP 备份 XMP backups | `xmp backup` ([backup batches](run.md#backup-batches)) |
 | | XMP 删除 Remove XMP | `xmp remove` |
 | (bottom) | 设置 Settings | |
 
