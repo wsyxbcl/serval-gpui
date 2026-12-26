@@ -25,18 +25,16 @@ it has written anything) and the identified species (asked after an observe scan
 
 Used for the deployment level (capture, observe debug table) and for the folders extract keeps.
 
-- Waxbill reads one sample path itself: the first data row of the CSV, or the first media file under the folder.
-  It is shown as segments (`.pathbar`): every folder is a clickable segment, the file is shown but not
-  selectable.
-- Deployment level: one segment is selected (`.seg.on`); Serval's detection rule preselects it and marks it
-  "自动识别". Below: the chosen name and how many distinct deployments that level gives across the input
-  ("表中共有 42 个部署"). If detection finds nothing, no segment is preselected and Run says "还不能运行 ·
-  请在路径中选择部署所在的一层".
+- Capture reads all usable paths. It uses the deepest sample for the folder picker. The filename and
+  root stay unselectable. With mixed depths the user picks a level and sees how many rows lack it.
+- Use `serval-core` to suggest a level and resolve its labels. Distinguish repeated names by their parent
+  paths, show an example of the collision and let the user change the level. If no level is suggested,
+  Run waits for a selection.
+- A populated deploymentID column replaces the picker. Show how many rows have missing IDs. An entirely
+  blank column in ordinary tags.csv falls back to paths. Camtrap DP always uses deploymentID.
 - Kept folders (extract): the user picks the top folder to keep; it and every folder down to the file are
   highlighted (`.seg.on`, `.seg.kept`). A leading "只要文件" segment means keep none. Below, an example output
   path updates immediately, including the rename pattern if that option is on.
-- Paths in the input have different depths: the picker shows the sample and notes "路径深度不一致，按样例的层级
-  计算" (the same limitation the CLI has); the level count is still shown so a wrong choice is visible.
 
 ## 3. Conflicts
 

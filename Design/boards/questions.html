@@ -18,7 +18,7 @@
 <p class="board-note">Rules: <code>spec/questions.md</code>, <code>spec/serval-protocol.md</code>. Everything Serval used to ask while running is answered in the form before Run and passed as flags, except the two questions that depend on what the run finds: conflicts (in <code>run-states</code>) and identified species (③). Path levels are chosen on a real sample path read from the input; Serval's own guess is preselected.</p>
 
 <div class="state" data-state="capture-ready">
-  <div class="state-label">① capture-ready <code>独立捕获：部署层级在样例路径上点选；参数都是普通字段</code></div>
+  <div class="state-label">① capture-ready <code>独立捕获：优先使用 deploymentID，缺省时从路径选层，同名目录按父路径区分</code></div>
   <div class="window" data-active="capture">
     <div class="main">
       <div class="scroll"><div class="content mini-form">
@@ -28,9 +28,9 @@
           <div class="field"><label>标签表</label>
             <div class="path-input"><div class="input"><span class="value">/data/2024_spring_serval_output/serval_observe/tags_2024_spring.csv</span></div><span class="btn">选择…</span></div>
             <div class="help">14,106 行 · 也可以选择 Camtrap DP 的 observations.csv</div></div>
-          <div class="field"><label>部署所在的文件夹层级</label>
+          <div class="field"><label>位点所在的文件夹层级</label>
             <div class="pathbar"><span class="seg pick">data</span><span class="sep">/</span><span class="seg pick">2024_spring</span><span class="sep">/</span><span class="seg pick">col_a</span><span class="sep">/</span><span class="seg on">dep01_col_a</span><span class="sep">/</span><span class="seg pick">100MEDIA</span><span class="sep">/</span><span class="seg file">IMG_0001.JPG</span></div>
-            <div class="picked-note">点选路径中代表部署的一层。已选 <b>dep01_col_a</b>（自动识别）· 表中共有 <b>42</b> 个部署</div></div>
+            <div class="picked-note">已自动选择第 4 层 · 共 <b>42</b> 个部署</div><div class="help">▸ 查看位点（42）</div></div>
         </div>
         <div class="card">
           <div class="field"><label>独立性间隔</label>
@@ -52,7 +52,7 @@
       </div>
     </div>
   </div>
-  <div class="state-note">The sample is the first path in the CSV. Level numbering follows Serval's rule (components counted from the root, as <code>--deployment-level</code> expects); Waxbill counts the distinct values at that level to confirm the choice.</div>
+  <div class="state-note">Use the deepest sample for manual selection. Repeated names keep their parent paths. A populated <code>deploymentID</code> column replaces the picker.</div>
 </div>
 
 <div class="state" data-state="extract-keep-dirs">

@@ -46,8 +46,8 @@ rows are not built yet.
   subset table: Waxbill writes the chosen rows to `selection_<time>.csv` in the output folder (kept as a record
   of what was extracted) and runs `serval extract selection_<time>.csv -f path -v ALL_VALUES`. No Serval change is
   needed. With `--rename`, names are built from the rows in the subset, i.e. the matched tags. The advanced filter text stays available for users who want it.
-- **Capture**: the deployment level picker counts distinct deployments at each level; the screen lists the
-  deployments found with their record counts and date ranges, so a wrong level is obvious.
+- **Capture** lists deployments and their row counts from deploymentID or the selected directory level.
+  Skipped rows and repeated folder names are called out before running (questions.md §2).
 - **Translate**: from/to are chosen from the taglist's header; before the run, the species in the table that the
   taglist cannot translate are listed (missing vs. present with an empty translation) and block Run.
 - **XMP update**: a preview groups the `xmp_update` rows per change (old → new, file count), marks conflicting

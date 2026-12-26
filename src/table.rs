@@ -1,9 +1,7 @@
-//! Reading a tags table before the run (Design/spec/data.md, questions.md §1–2): row count, a sample path, the
-//! deployment level Serval would detect, how many deployments a level gives, and the capture rule on real records.
-//! The rules mirror Serval's (`detect_deployment_path_index`, `get_temporal_independence`) so what the form shows is
-//! what the run will do.
+//! CSV readers for the capture, extraction and browsing previews.
 
-use std::collections::HashSet;
+use serval_core::deployment::{self, Candidates, Level};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 /// Tags Serval leaves out of capture analysis unless `--no-exclude` is given.
@@ -102,20 +100,6 @@ impl TagTable {
         (level < components.len().saturating_sub(1)).then(|| components[level])
     }
 
-    /// The deployments a level gives, with their record counts, by name: for checking the level.
-    pub fn deployments(&self, level: Option<usize>) -> Vec<(String, usize)> {
-        let mut counts = std::collections::BTreeMap::<&str, usize>::new();
-        for record in &self.records {
-            if let Some(deployment) = self.deployment(record, level) {
-                *counts.entry(deployment).or_default() += 1;
-            }
-        }
-        counts
-            .into_iter()
-            .map(|(name, n)| (name.to_string(), n))
-            .collect()
-    }
-
     pub fn deployment_count(&self, level: Option<usize>) -> usize {
         self.records
             .iter()
@@ -123,15 +107,138 @@ impl TagTable {
             .collect::<HashSet<_>>()
             .len()
     }
+}
 
-    /// Whether paths have different depths (the picker then notes that levels follow the sample).
-    pub fn mixed_depths(&self) -> bool {
-        let mut depths = self
-            .records
+/// The capture preview needs only paths and deployment counts, not all tag fields.
+#[derive(Debug)]
+pub struct CaptureTable {
+    pub rows: usize,
+    pub camtrap_dp: bool,
+    pub paths: Option<PathLevels>,
+    pub deployments: BTreeMap<String, usize>,
+    pub skipped: usize,
+}
+
+#[derive(Debug)]
+pub struct PathLevels {
+    pub candidates: Candidates,
+    pub selected: Option<usize>,
+    pub sample: String,
+    pub mixed_depths: bool,
+    paths: Vec<String>,
+}
+
+impl PathLevels {
+    pub fn level(&self) -> Option<&Level> {
+        self.candidates
+            .levels
             .iter()
-            .map(|r| r.path.split(['/', '\\']).count());
-        let first = depths.next();
-        depths.any(|d| Some(d) != first)
+            .find(|level| Some(level.index) == self.selected)
+    }
+}
+
+impl CaptureTable {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let mut reader = csv::ReaderBuilder::new()
+            .flexible(true)
+            .from_path(path)
+            .map_err(read_error)?;
+        let headers = reader.headers().map_err(read_error)?;
+        let column = |name: &str| headers.iter().position(|h| h == name);
+        let path = column("path");
+        let id = column("deploymentID");
+        let camtrap_dp = id.is_some() && column("eventStart").is_some();
+        if !camtrap_dp && path.is_none() {
+            return Err("no path column".into());
+        }
+        let status = column("read_status");
+        let mut paths = Vec::new();
+        let mut deployments = BTreeMap::new();
+        let mut rows = 0;
+        let mut row = csv::StringRecord::new();
+        while reader.read_record(&mut row).map_err(read_error)? {
+            if !camtrap_dp && status.and_then(|i| row.get(i)) == Some("failed") {
+                continue;
+            }
+            rows += 1;
+            // IDs are opaque. Only trim to check for blanks.
+            if let Some(value) = id.and_then(|i| row.get(i)).filter(|s| !s.trim().is_empty()) {
+                if !camtrap_dp || !matches!(value, "NA" | "NaN" | "nan") {
+                    *deployments.entry(value.to_owned()).or_default() += 1;
+                }
+            } else if !camtrap_dp
+                && deployments.is_empty()
+                && let Some(value) = path.and_then(|i| row.get(i)).filter(|s| !s.is_empty())
+            {
+                paths.push(value.to_owned());
+            }
+        }
+        // An empty deploymentID column falls back to paths. Once any ID is
+        // supplied, Serval skips missing IDs instead of mixing the two sources.
+        if !camtrap_dp && deployments.is_empty() {
+            return Ok(Self::from_paths(paths, rows));
+        }
+        Ok(Self {
+            rows,
+            camtrap_dp,
+            paths: None,
+            skipped: rows - deployments.values().sum::<usize>(),
+            deployments,
+        })
+    }
+
+    pub fn from_paths(paths: Vec<String>, rows: usize) -> Self {
+        let candidates = deployment::analyze(&paths);
+        // The picker must expose every selectable level even if the first row is shallow.
+        let depth = |path: &String| path.matches(['/', '\\']).count().saturating_sub(1);
+        let max_depth = candidates.levels.len();
+        let sample = paths
+            .iter()
+            .find(|path| depth(path) == max_depth)
+            .cloned()
+            .unwrap_or_default();
+        let mixed_depths =
+            candidates.suggested.is_none() && paths.iter().any(|path| depth(path) < max_depth);
+        let suggested = candidates.suggested;
+        let mut table = Self {
+            rows,
+            camtrap_dp: false,
+            paths: Some(PathLevels {
+                paths,
+                sample,
+                mixed_depths,
+                candidates,
+                selected: None,
+            }),
+            deployments: BTreeMap::new(),
+            skipped: 0,
+        };
+        if let Some(level) = suggested {
+            table.select(level);
+        }
+        table
+    }
+
+    pub fn select(&mut self, index: usize) {
+        let Some(paths) = &mut self.paths else { return };
+        let Some(level) = paths
+            .candidates
+            .levels
+            .iter()
+            .find(|level| level.index == index)
+        else {
+            return;
+        };
+        paths.selected = Some(index);
+        let mut counts = BTreeMap::new();
+        self.skipped = self.rows;
+        for path in &paths.paths {
+            if let Some(resolved) = level.resolve(path) {
+                *counts.entry(resolved.label).or_default() += 1;
+                self.skipped -= 1;
+            }
+        }
+        self.deployments = counts.into_iter().map(|(s, n)| (s.to_owned(), n)).collect();
     }
 }
 
@@ -141,7 +248,7 @@ pub fn date_of(time: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// The deployment level Serval detects (`detect_deployment_path_index`): skip the levels every path shares, then
+/// Folder hint for extraction and browsing. Skip the levels every path shares, then
 /// take the first diverging level, or the next one if it has more distinct names.
 pub fn detect_level<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<usize> {
     let mut level_names: Vec<HashSet<&str>> = Vec::new();
@@ -265,10 +372,55 @@ impl Csv {
 
 #[cfg(test)]
 mod tests {
-    use super::{detect_level, parse_time};
+    use super::{CaptureTable, detect_level, parse_time};
+
+    fn preview(input: &str) -> CaptureTable {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), input).unwrap();
+        CaptureTable::read(file.path()).unwrap()
+    }
 
     #[test]
-    fn deployment_level_is_detected_like_serval() {
+    fn capture_keeps_repeated_camera_names_separate_across_quarters() {
+        let mut table = preview(
+            "path,deploymentID,read_status\n\
+            data/Q1/A001/DCIM/a.jpg,,succeeded\n\
+            data/Q1/A002/DCIM/b.jpg, ,succeeded\n\
+            data/Q2/A001/DCIM/c.jpg,,succeeded\n\
+            data/Q2/A002/DCIM/d.jpg,,succeeded\n\
+            orphan.jpg,unused,failed\n",
+        );
+        assert_eq!(table.paths.as_ref().unwrap().selected, Some(2));
+        assert_eq!(table.deployments.len(), 4);
+        assert_eq!(table.deployments["Q1/A001"], 1);
+        assert_eq!(table.deployments["Q2/A001"], 1);
+        table.select(1);
+        assert_eq!(table.deployments["Q1"], 2);
+    }
+
+    #[test]
+    fn capture_exposes_deeper_folders_and_skips_short_rows() {
+        let mut table = preview("path\norphan.jpg\ndata/Q1/A001/a.jpg\n");
+        let levels = table.paths.as_ref().unwrap();
+        assert_eq!(levels.selected, None);
+        assert_eq!(levels.sample, "data/Q1/A001/a.jpg");
+        table.select(2);
+        assert_eq!(table.skipped, 1);
+        assert_eq!(table.deployments["A001"], 1);
+    }
+
+    #[test]
+    fn ordinary_ids_take_precedence_without_enabling_camtrap_dp() {
+        let table = preview("path,deploymentID\na.jpg, \nb.jpg,001\nc.jpg, 001 \nd.jpg,NA\n");
+        assert!(!table.camtrap_dp);
+        assert!(table.paths.is_none());
+        assert_eq!(table.skipped, 1);
+        assert_eq!(table.deployments.len(), 3);
+        assert_eq!(table.deployments[" 001 "], 1);
+    }
+
+    #[test]
+    fn folder_hint_for_extract_and_browse() {
         let paths = [
             "/data/2024_spring/col_a/dep01_col_a/100MEDIA/IMG_0001.JPG",
             "/data/2024_spring/col_a/dep02_col_a/100MEDIA/IMG_0001.JPG",

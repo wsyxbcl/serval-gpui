@@ -4631,6 +4631,7 @@ dependencies = [
  "roxmltree 0.21.1",
  "serde",
  "serde_json",
+ "serval-core",
  "tempfile",
  "tiny_http",
  "windows-sys 0.59.0",
@@ -6897,6 +6898,11 @@ dependencies = [
  "ryu",
  "serde",
 ]
+
+[[package]]
+name = "serval-core"
+version = "0.1.0"
+source = "git+https://github.com/wsyxbcl/Serval.git?rev=2f18f09e616a4e10acaa18516e8f492598d895d0#2f18f09e616a4e10acaa18516e8f492598d895d0"
 
 [[package]]
 name = "sha1"

@@ -24,6 +24,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 csv = "1"
+serval-core = { git = "https://github.com/wsyxbcl/Serval.git", rev = "2f18f09e616a4e10acaa18516e8f492598d895d0", default-features = false }
 # GBK and UTF-16 tables from Excel (repair.rs).
 encoding_rs = "0.8"
 # SemVer 1.x backed by official standalone gpui 0.3.0 (W01).
