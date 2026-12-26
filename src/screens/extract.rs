@@ -629,7 +629,7 @@ impl ExtractForm {
                 }
                 if self.unit == Unit::Media && self.level.is_some() {
                     parts.push(match language() {
-                        Language::Chinese => format!("{} 个位点", count(deployments)),
+                        Language::Chinese => format!("{} 个布设", count(deployments)),
                         Language::English => format!("{} deployments", count(deployments)),
                     });
                 }
@@ -802,7 +802,7 @@ impl ExtractForm {
         if self.unit == Unit::Media && self.level.is_some() {
             row = row.child(div().text_color(cx.theme().muted_foreground).child(
                 match language() {
-                    Language::Chinese => format!("来自 {} 个位点", count(self.matched.deployments)),
+                    Language::Chinese => format!("来自 {} 个布设", count(self.matched.deployments)),
                     Language::English => {
                         format!("from {} deployments", count(self.matched.deployments))
                     }

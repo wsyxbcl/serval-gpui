@@ -168,7 +168,7 @@ impl Form {
                 "Copies the photos and videos you choose by tag, with their XMP, into a new folder.",
             ),
             Form::Capture(_) => t(
-                "按时间间隔合并连续拍到的记录，统计每个位点、每个物种的独立捕获次数。",
+                "按时间间隔合并连续拍到的记录，统计每个布设、每个物种的独立捕获次数。",
                 "Merges records close in time into independent captures and counts them per deployment and species.",
             ),
         }

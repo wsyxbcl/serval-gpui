@@ -580,7 +580,7 @@ pub static XMP_INIT: Spec = Spec {
 pub static RENAME: Spec = Spec {
     key: "rename",
     summary: (
-        "把项目中的位点文件夹统一改名为「位点_<collection>」（小写），与位点表中的 deploymentID 一致。",
+        "把项目中的布设文件夹统一改名为「布设_<collection>」（小写），与布设表中的 deploymentID 一致。",
         "Renames the deployment folders in a project to <deployment>_<collection> in lower case, matching deploymentID in the deployments table.",
     ),
     paths: &[PathSpec {
@@ -589,7 +589,7 @@ pub static RENAME: Spec = Spec {
         kind: PathKind::Folder,
         optional: false,
         help: Some((
-            "项目文件夹：其下是各<collection>文件夹，<collection>下是位点文件夹。",
+            "项目文件夹：其下是各<collection>文件夹，<collection>下是布设文件夹。",
             "The project folder: a folder per collection, with the deployment folders inside.",
         )),
     }],
@@ -624,7 +624,7 @@ pub static RENAME: Spec = Spec {
 pub static ALIGN: Spec = Spec {
     key: "align",
     summary: (
-        "有位点表时，把各位点的文件整理到统一的目录；没有时，把文件夹中的文件摊平到一个目录。",
+        "有布设表时，把各布设的文件整理到统一的目录；没有时，把文件夹中的文件摊平到一个目录。",
         "With a deployments table, arranges each deployment's files into one layout; without, flattens a folder into one.",
     ),
     paths: &[
@@ -637,11 +637,11 @@ pub static ALIGN: Spec = Spec {
         },
         PathSpec {
             key: "deploy_table",
-            label: ("位点表", "Deployments table"),
+            label: ("布设表", "Deployments table"),
             kind: PathKind::File("csv"),
             optional: true,
             help: Some((
-                "提供 deployments.csv 时按位点对齐，否则摊平文件夹。",
+                "提供 deployments.csv 时按布设对齐，否则摊平文件夹。",
                 "With deployments.csv, aligns deployments; without, flattens the folder.",
             )),
         },

@@ -143,9 +143,11 @@ impl CaptureForm {
         cx.notify();
     }
 
-    fn table(&self) -> Option<&CaptureTable> {
+    // A manual format override invalidates the inferred counts and folder picker.
+    // Keep the original preview so switching back needs no second file read.
+    fn preview_table(&self) -> Option<&CaptureTable> {
         match &self.table {
-            TableState::Read(table) => Some(table),
+            TableState::Read(table) if table.camtrap_dp == self.camtrap_dp => Some(table),
             _ => None,
         }
     }
@@ -195,7 +197,7 @@ impl CaptureForm {
             }
             .into(),
         ]);
-        let paths = self.table().and_then(|table| table.paths.as_ref());
+        let paths = self.preview_table().and_then(|table| table.paths.as_ref());
         if self.camtrap_dp {
             args.push("--camtrap-dp".into());
         } else if let Some(level) = paths.and_then(|paths| paths.selected) {
@@ -237,18 +239,21 @@ impl CaptureForm {
                 Err(t("表中没有可用记录", "no readable records").into())
             }
             _ if paths.is_some_and(|p| p.candidates.levels.is_empty()) => Err(t(
-                "路径中没有可选择的位点层级",
+                "路径中没有可选择的布设层级",
                 "no deployment folder level in the paths",
             )
             .into()),
-            _ if !self.camtrap_dp && paths.is_some_and(|p| p.selected.is_none()) => Err(t(
-                "请在路径中选择位点所在的一层",
+            _ if paths.is_some_and(|p| p.selected.is_none()) => Err(t(
+                "请在路径中选择布设所在的一层",
                 "choose the deployment's level in the path",
             )
             .to_string()),
+            _ if self.preview_table().is_none() => {
+                Ok(t("已手动选择表格格式", "Input format selected manually").into())
+            }
             (_, TableState::Read(table)) => Ok(match language() {
                 Language::Chinese => format!(
-                    "{} 个位点 · {} 分钟 · {}",
+                    "{} 个布设 · {} 分钟 · {}",
                     count(table.deployments.len()),
                     gap.unwrap_or(DEFAULT_GAP),
                     if self.by_individual {
@@ -342,9 +347,23 @@ impl CaptureForm {
             ),
             TableState::Read(table) => {
                 let rows = count(table.rows);
+                if self.preview_table().is_none() {
+                    let hint = if self.camtrap_dp {
+                        t(
+                            "将按 Camtrap DP 读取，请确认表中包含 deploymentID 和 eventStart。",
+                            "Using Camtrap DP. Check that deploymentID and eventStart are present.",
+                        )
+                    } else {
+                        t(
+                            "将按普通标签表读取，请确认表中包含 path 和 datetime。",
+                            "Using a tags table. Check that path and datetime are present.",
+                        )
+                    };
+                    return Some(help_line(hint, Tone::Quiet, cx));
+                }
                 let text = match (language(), table.camtrap_dp) {
                     (Language::Chinese, false) if table.paths.is_none() => {
-                        format!("{rows} 行 · 使用 deploymentID 列确定部署")
+                        format!("{rows} 行 · 按 deploymentID 预览布设")
                     }
                     (Language::English, false) if table.paths.is_none() => {
                         format!("{rows} rows · deployments from deploymentID")
@@ -353,13 +372,15 @@ impl CaptureForm {
                         format!("{rows} 行 · 也可选择 Camtrap DP 的 observations.csv")
                     }
                     (Language::Chinese, true) => {
-                        format!("{rows} 行 · Camtrap DP 观测表，位点来自 deploymentID")
+                        format!(
+                            "{rows} 行 · Camtrap DP 观测表 · 按 deploymentID 预览布设，运行时再筛选记录"
+                        )
                     }
                     (Language::English, false) => {
                         format!("{rows} rows · a Camtrap DP observations.csv works too")
                     }
                     (Language::English, true) => format!(
-                        "{rows} rows · Camtrap DP observations; deployments from deploymentID"
+                        "{rows} rows · Camtrap DP · deployments from deploymentID before filtering"
                     ),
                 };
                 help_line(text, Tone::Quiet, cx)
@@ -371,7 +392,7 @@ impl CaptureForm {
         if paths.candidates.levels.is_empty() {
             return help_line(
                 t(
-                    "路径中没有可选择的位点层级",
+                    "路径中没有可选择的布设层级",
                     "No deployment folder level in the paths",
                 ),
                 Tone::Danger,
@@ -379,7 +400,7 @@ impl CaptureForm {
             );
         }
         let mut picker =
-            field(t("位点所在的文件夹层级", "Deployment folder level"), cx).child(level_picker(
+            field(t("布设所在的文件夹层级", "Deployment folder level"), cx).child(level_picker(
                 &paths.sample,
                 paths.selected,
                 cx,
@@ -394,12 +415,12 @@ impl CaptureForm {
             return picker.child(help_line(
                 if paths.mixed_depths {
                     t(
-                        "路径深度不一致，请从较深的样例路径中选择位点层级。",
+                        "路径深度不一致，请从较深的样例路径中选择布设层级。",
                         "Paths have different depths. Choose a level on the deepest sample.",
                     )
                 } else {
                     t(
-                        "请选择代表位点的文件夹层级。",
+                        "请选择代表布设的文件夹层级。",
                         "Choose the deployment folder level.",
                     )
                 },
@@ -411,12 +432,12 @@ impl CaptureForm {
         let n = count(level.directory_count());
         let note = match language() {
             Language::Chinese => format!(
-                "已{}选择第 {} 层 · 共 {n} 个部署",
+                "已{}选择第 {} 层 · 表中 {n} 个布设",
                 if auto { "自动" } else { "" },
                 level.index
             ),
             Language::English => format!(
-                "Level {} {} · {n} deployments",
+                "Level {} {} · {n} deployments in the table",
                 level.index,
                 if auto { "detected" } else { "selected" }
             ),
@@ -431,7 +452,7 @@ impl CaptureForm {
                 .join(t("、", ", "));
             let warning = match language() {
                 Language::Chinese => {
-                    format!("发现同名位点，已按上级路径分开统计（{pair}）。请核对层级。")
+                    format!("发现同名布设，已按上级路径分开统计（{pair}）。请核对层级。")
                 }
                 Language::English => format!(
                     "Repeated names are counted separately by parent path ({pair}). Check the selected level."
@@ -444,7 +465,7 @@ impl CaptureForm {
         picker
     }
 
-    /// 查看位点: the deployment names the chosen level gives, with record counts, so a wrong level shows.
+    /// 查看布设: the deployment names the chosen level gives, with record counts, so a wrong level shows.
     fn render_deployments(&self, table: &CaptureTable, cx: &mut Context<Self>) -> Div {
         const SHOWN: usize = 300;
         let tokens = cx.tokens().clone();
@@ -455,7 +476,7 @@ impl CaptureForm {
             .text_color(tokens.color("accent"))
             .child(match (self.show_deployments, language()) {
                 (false, Language::Chinese) => {
-                    format!("▸ 查看位点（{}）", count(table.deployments.len()))
+                    format!("▸ 查看布设（{}）", count(table.deployments.len()))
                 }
                 (false, Language::English) => {
                     format!(
@@ -463,7 +484,7 @@ impl CaptureForm {
                         count(table.deployments.len())
                     )
                 }
-                (true, Language::Chinese) => "▾ 收起位点".to_string(),
+                (true, Language::Chinese) => "▾ 收起布设".to_string(),
                 (true, Language::English) => "▾ Hide the deployments".to_string(),
             })
             .on_click(cx.listener(|this, _, _, cx| {
@@ -542,7 +563,7 @@ impl Render for CaptureForm {
                 &self.csv,
                 cx,
             ))
-            .when_some(self.table(), |mut card, table| {
+            .when_some(self.preview_table(), |mut card, table| {
                 if let Some(paths) = &table.paths {
                     card = card.child(self.render_level(paths, cx));
                 }
@@ -589,7 +610,7 @@ impl Render for CaptureForm {
                     )
                     .child(help_line(
                         t(
-                            "同一位点、同一物种的两条记录相隔不少于此时间，才算两次独立捕获。",
+                            "同一布设、同一物种的两条记录相隔不少于此时间，才算两次独立捕获。",
                             "Two records of one species at one deployment count as two captures only this far apart.",
                         ),
                         Tone::Quiet,

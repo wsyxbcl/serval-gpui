@@ -502,7 +502,7 @@ impl Render for ObserveForm {
                         ))
                         .child(help_line(
                             t(
-                                "包含位点和文件修改时间，可用于修正时间（xmp update --datetime）。",
+                                "包含布设和文件修改时间，可用于修正时间（xmp update --datetime）。",
                                 "Adds the deployment and file modification time, for fixing times (xmp update --datetime).",
                             ),
                             Tone::Quiet,
