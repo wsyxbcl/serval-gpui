@@ -8,7 +8,9 @@ Choose an AVI/MOV tree. Export to a separate folder by default, preserving the t
 the exact chosen root. Replace in place is explicit and hides the destination picker.
 Inspect on a background thread before starting. Discover paths first and show candidate
 count, video bytes, available space and skipped paths. Count only files awaiting codec
-inspection as candidates. Show determinate progress while probing these candidates once.
+inspection as candidates. Show determinate progress only for a nonempty set of candidates.
+During inspection and conversion disable both folder pickers, drops, mode selection
+and FFmpeg settings. Keep Cancel available, including in the inspection preview.
 Keep the plan and consent checkbox hidden until inspection finishes. Cancellation drops
 the incomplete plan. Show final eligible counts, remux versus video encoding, byte totals,
 available space and conflicts. Changing folders, mode or FFmpeg

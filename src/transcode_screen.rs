@@ -77,6 +77,10 @@ impl Conversion {
         }
     }
 
+    fn busy(&self) -> bool {
+        self.stop.is_some() || self.inspection.is_some()
+    }
+
     fn reset(&mut self) {
         self.approved = false;
         self.plan = None;
@@ -226,7 +230,7 @@ impl Waxbill {
 
     fn set_conversion_folder(&mut self, source: bool, path: PathBuf, cx: &mut Context<Self>) {
         let view = &mut self.conversion;
-        if view.stop.is_some() {
+        if view.busy() {
             return;
         }
         view.reset();
@@ -254,14 +258,18 @@ impl Waxbill {
                     cx,
                 ))
                 .child(
-                    ui::outline_button(id, t("选择…", "Choose…"), view.stop.is_some(), cx)
-                        .on_click(cx.listener(move |_, _, window, cx| {
+                    ui::outline_button(id, t("选择…", "Choose…"), view.busy(), cx).on_click(
+                        cx.listener(move |_, _, window, cx| {
                             pick_folder(window, cx, move |app: &mut Self, path, _, cx| {
                                 app.set_conversion_folder(source, path, cx);
                             });
-                        })),
+                        }),
+                    ),
                 ),
         );
+        if view.busy() {
+            return row;
+        }
         let entity = cx.entity();
         accept_path_drop(row, cx, move |path, _, cx| {
             if path.is_dir() {
@@ -274,7 +282,7 @@ impl Waxbill {
 
     pub fn conversion_form(&self, cx: &mut Context<Self>) -> Div {
         let view = &self.conversion;
-        let busy = view.stop.is_some() || view.inspection.is_some();
+        let busy = view.busy();
         let entity = cx.entity();
         let options = ui::segmented(
             "tc-mode",
@@ -287,7 +295,7 @@ impl Waxbill {
             cx,
             move |i, _, cx| {
                 entity.update(cx, |app, cx| {
-                    if app.conversion.stop.is_none() {
+                    if !app.conversion.busy() {
                         app.conversion.reset();
                         app.conversion.replace = i == 1;
                         cx.notify();
@@ -471,12 +479,13 @@ impl Waxbill {
 
     pub fn conversion_bar(&self, vp: ui::Viewport, cx: &mut Context<Self>) -> AnyElement {
         let view = &self.conversion;
-        let busy = view.stop.is_some() || view.inspection.is_some();
+        let busy = view.busy();
         let mut fraction = None;
         let blocked = !busy && (self.tools_busy(cx) || self.running_screen().is_some());
         let (tone, title) = if busy {
             let p = &view.progress;
             if let Some(check) = view.inspection
+                && check.candidates > 0
                 && let Some(done) = check.checked
             {
                 fraction = Some(done as f32 / check.candidates as f32);
@@ -591,7 +600,7 @@ impl Waxbill {
             cx.listener(|app, _, _, cx| app.convert_or_stop(cx)),
             cx.listener(|_, _, window, cx| {
                 pick_folder(window, cx, |app: &mut Self, path, _, cx| {
-                    if app.conversion.stop.is_none() {
+                    if !app.conversion.busy() {
                         Settings::update(cx, |s| {
                             s.set_value("redaction.tools", path.to_string_lossy())
                         });

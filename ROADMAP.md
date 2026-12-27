@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [x] Disable conversion inputs consistently during inspection and handle zero candidates.
+
 - [x] Allow audio tails in low-rate AVI conversions and reserve extra decode checks for
   replacements that copy at least one stream.
 
@@ -23,6 +25,9 @@ Rules:
 - [x] Report video discovery and codec inspection separately before confirmation.
 - [x] Review replacement reads and test interrupted recovery with same-stamp content changes,
   unavailable media, a blocked sidecar and cancellation. Keep full verification pending review.
+- [ ] Plan a separate file and media repair tool. Accept conversion and observation failures
+  or folder scans. Export recovered or isolated copies only. Keep original media intact and
+  offer read-only guidance for damaged volumes.
 
 - [x] Document performance and data integrity guidelines for large media batches in AGENTS.md.
 
