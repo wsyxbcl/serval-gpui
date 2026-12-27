@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [x] Prepare Waxbill 2.1.0-rc.6 for joint testing with Serval 0.8.3-rc.3 on Windows, Linux and macOS.
+
 - [x] Accept compact timezone offsets and verify frame-count drift in slow AVI recordings.
 - [x] Keep per-file durability barriers specific to in-place replacement.
 - [x] Report video discovery and codec inspection separately before confirmation.
