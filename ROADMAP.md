@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [x] Document performance and data integrity guidelines for large media batches in AGENTS.md.
+
 - [x] Verify AVI header drift, continuous MOV timecode and whole-second creation times.
   Reuse the source directory index, retire stale pre-publication receipts under lock,
   accept folder drops and align cancellation and error announcements with the run bar.
