@@ -264,6 +264,10 @@ pub fn process(
             }
             cmd.arg("-map").arg(format!("0:{}", audio.index));
         }
+        // Leave headroom for the decoder and the UI on higher-core machines.
+        let threads = std::thread::available_parallelism()
+            .map_or(4, |n| n.get().clamp(1, 8))
+            .to_string();
         cmd.args([
             "-map_metadata",
             "-1",
@@ -278,7 +282,7 @@ pub fn process(
             "-crf",
             "23",
             "-threads",
-            "4",
+            &threads,
             "-pix_fmt",
             "yuv420p",
             "-bsf:v",

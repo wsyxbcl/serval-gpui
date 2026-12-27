@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [x] Speed up edited JPEG batches, tune H.264 thread use and optimise development image builds.
+
 - [x] Select JPEG and MP4 paths from a CSV or Read tags output and filter by GPS coordinates.
   Checked the Linux handoff, both selection scopes and re-reading exported media with Serval.
 

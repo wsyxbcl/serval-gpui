@@ -50,11 +50,10 @@ fn export_pixels(
     let mut frame = DynamicImage::from_decoder(decoder).map_err(io::Error::other)?;
     frame.apply_orientation(orientation);
     let rgb = edit(frame, picture)?;
-    // A camera JPEG is often much more compressed than a quality-95 export.
-    // Reuse decoded pixels for a lower-quality retry on high-entropy scenes.
-    let mut quality = 85u8;
+    let mut quality = starting_quality(&rgb, input.len())?;
+    let mut output = Vec::with_capacity(input.len().min(rgb.as_raw().len()));
     loop {
-        let mut output = Vec::new();
+        output.clear();
         let mut encoder = JpegEncoder::new_with_quality(&mut output, quality);
         if let Some(icc) = &icc {
             encoder
@@ -62,11 +61,50 @@ fn export_pixels(
                 .map_err(io::Error::other)?;
         }
         encoder.encode_image(&rgb).map_err(io::Error::other)?;
-        if output.len() <= input.len() || quality <= 55 {
+        // A small increase is preferable to another lossy quality step.
+        if output.len() <= input.len().saturating_add(input.len() / 10) || quality <= 55 {
             return super::capture_exif::restore_capture_exif(input, output, policy, true);
         }
         quality = quality.saturating_sub(10).max(55);
     }
+}
+
+/// Estimate compressed size with strips from the edited image. Keep the
+/// original 8x8 block boundaries so the probe sees the same detail as the
+/// full encode. Resizing a thumbnail would erase noise and fine textures.
+fn starting_quality(rgb: &image::RgbImage, source_bytes: usize) -> io::Result<u8> {
+    const ROWS: usize = 8;
+    let height = rgb.height() as usize;
+    if height < 512 || rgb.width() < 512 {
+        return Ok(85);
+    }
+    // Probe at most 1/16 of the rows, even on smaller images.
+    let strips = (height / (16 * ROWS)).min(32);
+    let stride = rgb.width() as usize * 3;
+    let mut sample = Vec::with_capacity(strips * ROWS * stride);
+    for strip in 0..strips {
+        let block = (2 * strip + 1) * (height / ROWS) / (2 * strips);
+        let start = block * ROWS * stride;
+        sample.extend_from_slice(&rgb.as_raw()[start..start + ROWS * stride]);
+    }
+
+    let budget = source_bytes as f64 * 1.05 * (strips * ROWS) as f64 / height as f64;
+    let mut probe = Vec::new();
+    for quality in [85, 75] {
+        probe.clear();
+        JpegEncoder::new_with_quality(&mut probe, quality)
+            .encode(
+                &sample,
+                rgb.width(),
+                (strips * ROWS) as u32,
+                image::ExtendedColorType::Rgb8,
+            )
+            .map_err(io::Error::other)?;
+        if probe.len() as f64 <= budget {
+            return Ok(quality);
+        }
+    }
+    Ok(65)
 }
 
 pub fn edit(frame: DynamicImage, picture: Picture) -> io::Result<image::RgbImage> {

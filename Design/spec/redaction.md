@@ -35,3 +35,14 @@
   to 0.01%. Block export and preset saving while drawing or while numeric changes are pending.
 - Use the existing JPEG and MP4 geometry for final pixel alignment. Always let users inspect
   the result on a sample. Export remains the sole primary action in the bottom bar.
+
+## Export performance
+
+- Assign destination names before starting workers. Use at most four concurrent JPEG edits,
+  keep metadata-only JPEG scans intact and run one FFmpeg export at a time.
+- Estimate JPEG size from small strips of the edited image. Prefer quality 85, 75 or 65
+  when the estimate fits within 5% of the original size. Recheck the actual encoded size.
+  Allow up to 10% growth before retrying at a lower quality, stopping at 55. Size is a
+  target, not a guarantee. Never recompress a previous attempt.
+- Count completed files, including failures and skips. Cancel stops scheduling new work
+  and discards unpublished copies. Existing destination files stay untouched.

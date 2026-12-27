@@ -50,6 +50,19 @@ gpui-kit = { version = "1.1.0", features = ["test-support"] }
 [build-dependencies]
 embed-resource = "3.0.2"
 
+# JPEG decode and resize dominate sample previews in development builds.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.moxcms]
+opt-level = 3
+
 # Release builds (CI and local): the whole program optimised together, symbols stripped. Slower to build, faster
 # and smaller to run.
 [profile.release]
