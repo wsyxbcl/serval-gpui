@@ -30,7 +30,8 @@ Three clean primary groups (no step numbers, no emojis) plus a collapsible **更
 | 统计与交付 Analysis & delivery | 独立捕获 Independent captures | `capture` |
 | | 媒体提取 Extract media | `extract` |
 | | 媒体脱敏 Media redaction | Local JPEG/MP4 metadata & picture redaction (Split Workspace) |
-| 更多维护工具 (collapsible) | 元数据同步 Sync metadata | `xmp sync` |
+| 更多维护工具 (collapsible) | 媒体转码 Convert media | Local AVI and MOV to MP4 ([conversion](transcode.md)) |
+| | 元数据同步 Sync metadata | `xmp sync` |
 | | 物种名替换 Translate species | `translate` |
 | | XMP 导出 Export XMP | `xmp copy` |
 | | XMP 备份 XMP backups | `xmp backup` ([backup batches](run.md#backup-batches)) |

@@ -18,6 +18,8 @@ hot-reload = ["gpui-kit/hot-reload"]
 inspector = ["gpui-kit/inspector"]
 
 [dependencies]
+# Check source and output identities before resuming interrupted replacements.
+sha2 = "0.10"
 kamadak-exif = "0.6.2"
 roxmltree = "0.21"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
@@ -36,7 +38,7 @@ async-channel = "2"
 tiny_http = "0.12"
 getrandom = "0.3"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 # Serval ends with Waxbill (runner.rs).
 libc = "0.2"
 

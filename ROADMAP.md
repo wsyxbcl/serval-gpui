@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [x] Share FFmpeg probes and add AVI/MOV conversion with verified in-place replacement, XMP migration and recovery.
+
 - [x] Use the selected destination directly for custom output and show the resolved default path.
 
 - [x] Speed up edited JPEG batches, tune H.264 thread use and optimise development image builds.

@@ -4632,6 +4632,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serval-core",
+ "sha2 0.10.9",
  "tempfile",
  "tiny_http",
  "windows-sys 0.59.0",

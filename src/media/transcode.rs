@@ -1,0 +1,507 @@
+//! One inspected batch, one confirmation and at most one staged video.
+mod codec;
+mod files;
+mod replace;
+use super::ffmpeg::Tools;
+use codec::Profile;
+use files::{Pair, exists};
+use replace::Receipt;
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use tempfile::NamedTempFile;
+
+fn invalid(reason: impl ToString) -> io::Error {
+    io::Error::other(reason.to_string())
+}
+fn check_stop(stop: &AtomicBool) -> io::Result<()> {
+    if stop.load(Ordering::Relaxed) {
+        Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"))
+    } else {
+        Ok(())
+    }
+}
+
+struct Job {
+    pairs: Vec<Pair>,
+    profile: Profile,
+}
+
+pub enum SaveMode {
+    ExportTo(PathBuf),
+    ReplaceInPlace,
+}
+
+pub struct Plan {
+    root: PathBuf,
+    output: PathBuf,
+    state: PathBuf,
+    tools: Tools,
+    jobs: Vec<Job>,
+    resume: Option<Receipt>,
+    pub skipped: Vec<(PathBuf, String)>,
+    pub bytes: u64,
+    pub copy_video: usize,
+    pub free: Option<u64>,
+}
+
+#[derive(Default, Clone)]
+pub struct Progress {
+    pub current: PathBuf,
+    pub done: usize,
+    pub written: usize,
+    pub before: u64,
+    pub after: u64,
+}
+#[derive(Default)]
+pub struct Report {
+    pub progress: Progress,
+    pub cancelled: bool,
+    pub errors: Vec<(PathBuf, String)>,
+    pub pending: bool,
+    pub interrupted: bool,
+    pub log: PathBuf,
+}
+
+impl Plan {
+    pub fn total(&self) -> usize {
+        self.jobs.len() + usize::from(self.resume.is_some())
+    }
+    pub fn replacing(&self) -> bool {
+        self.output == self.root
+    }
+    pub fn recovery(&self) -> bool {
+        self.resume.is_some()
+    }
+    pub fn reencode(&self) -> usize {
+        self.jobs.len() - self.copy_video
+    }
+
+    /// A separate output folder must be disjoint from the source tree.
+    pub fn inspect(
+        root: &Path,
+        mode: SaveMode,
+        state: &Path,
+        tools_dir: Option<&Path>,
+        stop: &AtomicBool,
+        mut progress: impl FnMut(&Path, usize),
+    ) -> io::Result<Self> {
+        let root = root.canonicalize()?;
+        let (output, replace) = match mode {
+            SaveMode::ReplaceInPlace => (root.clone(), true),
+            SaveMode::ExportTo(path) => (path.canonicalize()?, false),
+        };
+        if !root.is_dir()
+            || !output.is_dir()
+            || (!replace && (output.starts_with(&root) || root.starts_with(&output)))
+        {
+            return Err(invalid("Choose separate source and output folders"));
+        }
+        let tools = Tools::find(tools_dir)?;
+        let journal = replace::journal_path(state, &root);
+        let resume = if replace {
+            replace::load(&journal, &root)?
+        } else {
+            None
+        };
+        let mut plan = Self {
+            free: files::available(&output),
+            bytes: resume.as_ref().map_or(0, |r| r.pairs[0].stamp.bytes),
+            root: root.clone(),
+            output: output.clone(),
+            state: state.to_owned(),
+            tools,
+            jobs: vec![],
+            resume,
+            skipped: vec![],
+            copy_video: 0,
+        };
+        files::scan(&root, &output, replace, stop, |path, group| {
+            if plan.resume.as_ref().is_some_and(|r| r.pairs[0].src == path) {
+                return Ok(());
+            }
+            progress(&path, plan.total() + plan.skipped.len());
+            let item = group.and_then(|pairs| {
+                Ok(Job {
+                    profile: Profile::read(&plan.tools, &path, stop)?,
+                    pairs,
+                })
+            });
+            check_stop(stop)?;
+            match item {
+                Ok(job) => {
+                    plan.bytes += job.pairs[0].stamp.bytes;
+                    plan.copy_video += usize::from(job.profile.copy_video);
+                    plan.jobs.push(job);
+                }
+                Err(e) => plan.skipped.push((path, e.to_string())),
+            }
+            Ok(())
+        })?;
+        Ok(plan)
+    }
+
+    fn convert(&self, job: &Job, journal: &Path, stop: &AtomicBool) -> io::Result<u64> {
+        let video = &job.pairs[0];
+        let parent = video.dst.parent().unwrap();
+        if !self.replacing() {
+            let mut dir = self.output.clone();
+            for part in parent.strip_prefix(&self.output).map_err(invalid)? {
+                dir.push(part);
+                if !exists(&dir)? {
+                    fs::create_dir(&dir)?;
+                }
+                if !fs::symlink_metadata(&dir)?.is_dir() {
+                    return Err(invalid("Unsafe output path"));
+                }
+            }
+        }
+        if parent.canonicalize()? != parent
+            || video.src.parent().unwrap().canonicalize()? != video.src.parent().unwrap()
+        {
+            return Err(invalid("Directory changed"));
+        }
+        for p in &job.pairs {
+            p.check()?;
+            if exists(&p.dst)? {
+                return Err(invalid("Destination appeared after inspection"));
+            }
+        }
+        for ext in ["xmp", "XMP"] {
+            if exists(&video.dst.with_added_extension(ext))? {
+                return Err(invalid("Destination sidecar appeared"));
+            }
+        }
+        let originals = if self.replacing() {
+            replace::hashes(&job.pairs, stop)?
+        } else {
+            vec![]
+        };
+        // Release the handle before FFmpeg opens the temporary path on Windows.
+        let temp = NamedTempFile::new_in(parent)?.into_temp_path();
+        job.profile
+            .convert(&self.tools, &video.src, &temp, self.replacing(), stop)?;
+        let file = File::options().write(true).open(&temp)?;
+        let bytes = file.metadata()?.len();
+        if bytes == 0 {
+            return Err(invalid("Empty MP4"));
+        }
+        file.set_modified(video.stamp.modified)?;
+        file.sync_all()?;
+        drop(file);
+        for p in &job.pairs {
+            p.check()?;
+        }
+        check_stop(stop)?;
+        if self.replacing() {
+            let receipt = Receipt::save(&job.pairs, originals, &temp, journal, stop)?;
+            temp.persist_noclobber(&video.dst).map_err(|e| e.error)?;
+            receipt.finish(journal, stop)
+        } else {
+            let companion = job.pairs.get(1).map(replace::prepare_sidecar).transpose()?;
+            check_stop(stop)?;
+            temp.persist_noclobber(&video.dst).map_err(|e| e.error)?;
+            if let Some(file) = companion {
+                file.persist_noclobber(&job.pairs[1].dst)?;
+            }
+            Ok(bytes)
+        }
+    }
+
+    pub fn execute(
+        self,
+        stop: &AtomicBool,
+        mut notify: impl FnMut(&Progress),
+    ) -> io::Result<Report> {
+        fs::create_dir_all(&self.state)?;
+        let journal = replace::journal_path(&self.state, &self.root);
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(journal.with_extension("lock"))?;
+        lock.try_lock()
+            .map_err(|_| invalid("Another conversion is active for this folder"))?;
+        if self.replacing() && replace::load(&journal, &self.root)? != self.resume {
+            return Err(invalid("Recovery state changed. Inspect again"));
+        }
+        let (file, log) = tempfile::Builder::new()
+            .prefix("conversion-")
+            .suffix(".csv")
+            .tempfile_in(&self.state)?
+            .keep()?;
+        let mut csv = csv::Writer::from_writer(file);
+        csv.write_record(["source", "target", "status", "message"])?;
+        for (path, reason) in &self.skipped {
+            csv.serialize((path, "", "skipped", reason))?;
+        }
+        csv.flush()?;
+        let mut report = Report {
+            log,
+            ..Default::default()
+        };
+        // Re-index once per directory after the user reviews the plan. This
+        // catches new sidecars and backup batches without a walk per video.
+        let mut current_dir = None;
+        let mut index = files::Directory::default();
+        let recovery = self.resume.iter().map(|r| (&r.pairs[0], None));
+        for (p, job) in recovery.chain(self.jobs.iter().map(|j| (&j.pairs[0], Some(j)))) {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            report.progress.current = p.src.clone();
+            notify(&report.progress);
+            let parent = p.src.parent().unwrap();
+            if job.is_some() && current_dir != Some(parent) {
+                index = files::Directory::read(parent)?;
+                current_dir = Some(parent);
+            }
+            let result = match job {
+                Some(j) => index
+                    .group(&p.src, &p.dst, self.replacing())
+                    .and_then(|now| {
+                        if now != j.pairs {
+                            return Err(invalid("Source group changed. Inspect again"));
+                        }
+                        self.convert(j, &journal, stop)
+                    }),
+                None => self.resume.as_ref().unwrap().finish(&journal, stop),
+            };
+            let (status, reason) = match result {
+                Ok(bytes) => {
+                    report.progress.written += 1;
+                    report.progress.before += p.stamp.bytes;
+                    report.progress.after += bytes;
+                    (
+                        if self.replacing() {
+                            "replaced"
+                        } else {
+                            "exported"
+                        },
+                        String::new(),
+                    )
+                }
+                Err(error) => {
+                    report.interrupted = matches!(
+                        error.kind(),
+                        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+                    );
+                    report.pending = self.replacing() && journal.try_exists().unwrap_or(true);
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    report.errors.push((p.src.clone(), error.to_string()));
+                    (
+                        if report.pending { "pending" } else { "failed" },
+                        error.to_string(),
+                    )
+                }
+            };
+            csv.serialize((&p.src, &p.dst, status, reason))?;
+            csv.flush()?;
+            report.progress.done += 1;
+            notify(&report.progress);
+            if report.pending
+                || report.interrupted
+                || !self.root.is_dir()
+                || !self.output.is_dir()
+                || files::available(&self.output) == Some(0)
+            {
+                report.interrupted = report.progress.done < self.total();
+                break;
+            }
+        }
+        report.cancelled = stop.load(Ordering::Relaxed);
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn reserves_names_and_checks_both_sidecar_spellings() {
+        let root = tempfile::tempdir().unwrap();
+        for f in [
+            "a.MOV",
+            "a.avi",
+            "b.avi",
+            "b.mp4.XMP",
+            "c.mov",
+            "c.mov.xmp",
+            "c.mov.XMP",
+            "d.avi",
+            "d.avi.XMP",
+            "d.avi.XMP.20260201_120000-123456789.backup",
+        ] {
+            fs::write(root.path().join(f), "fixture").unwrap();
+        }
+        let mut accepted = Vec::new();
+        let mut rejected = 0;
+        files::scan(
+            root.path(),
+            root.path(),
+            true,
+            &AtomicBool::new(false),
+            |_, group| {
+                match group {
+                    Ok(g) => accepted.push(g),
+                    Err(_) => rejected += 1,
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        let distinct_case = fs::read_dir(root.path()).unwrap().count() == 10;
+        assert_eq!(rejected, if distinct_case { 4 } else { 3 });
+        let last = accepted.last().unwrap();
+        assert_eq!(last.len(), 3);
+        assert!(last[1].dst.ends_with("d.mp4.XMP"));
+    }
+
+    #[test]
+    fn interrupted_publish_rechecks_content_before_removing_anything() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let journal = root.join("receipt");
+        let stop = AtomicBool::new(false);
+        let mut pairs = Vec::new();
+        for ext in ["", ".xmp"] {
+            let src = root.join(format!("a.avi{ext}"));
+            fs::write(&src, "original").unwrap();
+            pairs.push(Pair::new(src, root.join(format!("a.mp4{ext}"))).unwrap());
+        }
+        let movie = &pairs[0];
+        fs::write(&movie.dst, "converted").unwrap();
+        Receipt::save(
+            &pairs,
+            replace::hashes(&pairs, &stop).unwrap(),
+            &movie.dst,
+            &journal,
+            &stop,
+        )
+        .unwrap();
+        let record = replace::load(&journal, &root).unwrap().unwrap();
+        fs::write(&movie.dst, "different").unwrap();
+        assert!(record.finish(&journal, &stop).is_err());
+        assert!(movie.src.exists() && pairs[1].src.exists() && journal.exists());
+        fs::write(&movie.dst, "converted").unwrap();
+        assert!(record.finish(&journal, &AtomicBool::new(true)).is_err());
+        assert!(movie.src.exists());
+        record.finish(&journal, &stop).unwrap();
+        assert!(!journal.exists() && !movie.src.exists() && !pairs[1].src.exists());
+        assert_eq!(fs::read(&pairs[1].dst).unwrap(), b"original");
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg and FFprobe"]
+    fn camera_files_convert_in_both_modes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("input");
+        let out = tmp.path().join("out");
+        let state = tmp.path().join("state");
+        fs::create_dir_all(src.join("相机 A")).unwrap();
+        fs::create_dir(&out).unwrap();
+        let avi = src.join("相机 A/a.avi");
+        let mov = src.join("b.MOV");
+        let generate = |dst: &Path, args: &[&str]| {
+            assert!(
+                Command::new("ffmpeg")
+                    .args([
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "testsrc2=size=320x240:rate=10:duration=1"
+                    ])
+                    .args(args)
+                    .arg(dst)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        generate(&avi, &["-c:v", "mjpeg"]);
+        generate(
+            &mov,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=channel_layout=mono:sample_rate=48000:duration=1",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "pcm_s16le",
+                "-metadata",
+                "creation_time=2024-10-11T12:34:56Z",
+                "-movflags",
+                "use_metadata_tags",
+            ],
+        );
+        let backup = "b.MOV.xmp.20241011_123456.backup";
+        fs::write(src.join(backup), "old").unwrap();
+        fs::write(src.join("b.MOV.xmp"), "new").unwrap();
+        let stop = AtomicBool::new(false);
+        let stale = Plan::inspect(
+            &src,
+            SaveMode::ReplaceInPlace,
+            &state,
+            None,
+            &stop,
+            |_, _| {},
+        )
+        .unwrap();
+        fs::write(src.join("b.MOV.xmp"), "updated after inspection").unwrap();
+        let report = stale
+            .execute(&stop, |p| {
+                if p.done > 0 {
+                    stop.store(true, Ordering::Relaxed)
+                }
+            })
+            .unwrap();
+        assert!(report.cancelled && report.errors.len() == 1 && mov.exists() && avi.exists());
+        assert!(!src.join("b.mp4").exists());
+        stop.store(false, Ordering::Relaxed);
+        let original_time = mov.metadata().unwrap().modified().unwrap();
+        for output in [Some(out.as_path()), None] {
+            let mode = match output {
+                Some(path) => SaveMode::ExportTo(path.to_owned()),
+                None => SaveMode::ReplaceInPlace,
+            };
+            let plan = Plan::inspect(&src, mode, &state, None, &stop, |_, _| {}).unwrap();
+            assert_eq!(
+                (plan.copy_video, plan.reencode()),
+                (1, 1),
+                "{:?}",
+                plan.skipped
+            );
+            let report = plan.execute(&stop, |_| {}).unwrap();
+            assert_eq!(report.progress.written, 2, "{:?}", report.errors);
+            let dest = output.unwrap_or(&src);
+            assert_eq!(
+                fs::read(dest.join("b.mp4.xmp")).unwrap(),
+                b"updated after inspection"
+            );
+            assert_eq!(
+                dest.join("b.mp4").metadata().unwrap().modified().unwrap(),
+                original_time
+            );
+            assert_eq!(avi.exists(), output.is_some());
+            assert_eq!(mov.exists(), output.is_some());
+            assert_eq!(
+                dest.join("b.mp4.xmp.20241011_123456.backup").exists(),
+                output.is_none()
+            );
+        }
+        assert!(!src.join(backup).exists());
+    }
+}

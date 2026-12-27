@@ -21,6 +21,7 @@ pub enum ScreenId {
     Browse,
     Progress,
     Redaction,
+    Transcode,
     Observe,
     Capture,
     Translate,
@@ -52,17 +53,20 @@ pub fn groups() -> [(&'static str, &'static [ScreenId]); 3] {
 /// Lower-frequency maintenance tools tucked behind a collapsible disclosure in the sidebar.
 pub fn maintenance_items() -> &'static [ScreenId] {
     use ScreenId::*;
-    &[XmpSync, Translate, XmpCopy, XmpBackups, XmpRemove]
+    &[
+        Transcode, XmpSync, Translate, XmpCopy, XmpBackups, XmpRemove,
+    ]
 }
 
 impl ScreenId {
-    const ALL: [ScreenId; 16] = [
+    const ALL: [ScreenId; 17] = [
         ScreenId::Rename,
         ScreenId::Align,
         ScreenId::XmpInit,
         ScreenId::Browse,
         ScreenId::Progress,
         ScreenId::Redaction,
+        ScreenId::Transcode,
         ScreenId::Observe,
         ScreenId::Capture,
         ScreenId::Translate,
@@ -86,6 +90,7 @@ impl ScreenId {
             Rename => t("重命名", "Rename"),
             Align => t("路径对齐", "Align paths"),
             XmpInit => t("XMP 初始化", "Initialise XMP"),
+            Transcode => t("媒体转码", "Convert media"),
             Redaction => t("媒体脱敏", "Media redaction"),
             Progress => t("标注进度", "Labeling progress"),
             Browse => t("查看媒体", "View media"),
@@ -108,6 +113,7 @@ impl ScreenId {
             Rename => IconName::Pencil,
             Align => IconName::ArrowRightLeft,
             XmpInit => IconName::Plus,
+            Transcode => IconName::ArrowRightLeft,
             Redaction => IconName::EyeOff,
             Progress => IconName::CircleCheck,
             Browse => IconName::LayoutGrid,

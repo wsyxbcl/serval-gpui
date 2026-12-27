@@ -16,6 +16,7 @@ use std::path::PathBuf;
 fn text(screen: ScreenId) -> Option<&'static str> {
     use ScreenId::*;
     Some(match screen {
+        Transcode => include_str!("../help/zh/transcode.md"),
         Progress => include_str!("../help/zh/progress.md"),
         Observe => include_str!("../help/zh/observe.md"),
         Capture => include_str!("../help/zh/capture.md"),
@@ -50,7 +51,7 @@ fn commands(screen: ScreenId) -> &'static [&'static [&'static str]] {
         XmpBackups => &[&["xmp", "backup"]],
         XmpRemove => &[&["xmp", "remove"]],
         Translate => &[&["translate"]],
-        Settings | Redaction => &[],
+        Settings | Redaction | Transcode => &[],
     }
 }
 

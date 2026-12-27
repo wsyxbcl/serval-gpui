@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><title>Waxbill · Convert media</title>
+<link rel="stylesheet" href="components.css"></head>
+<body>
+<h1 class="board">Convert media</h1>
+<div class="state" data-state="transcode">
+<div class="state-label">媒体转码 · 检查输入后再确认替换</div>
+<div class="window" data-active="transcode"><div class="main">
+<div class="scroll"><div class="content">
+<h2 class="screen-title">媒体转码</h2>
+<p class="screen-sub">将文件夹及子文件夹中的 AVI 和 MOV 转为 MP4，保留目录结构。</p>
+<div class="card">
+<div class="field"><label>视频文件夹</label><div class="path-input"><div class="input"><span class="value">/data/2024_spring</span></div><span class="btn">选择…</span></div></div>
+<div class="field"><label>保存方式</label><div class="segmented"><span>导出到新目录</span><span class="on">原地替换</span></div>
+<div class="help">逐个验证 MP4 并迁移 XMP 和备份后删除原件。已完成的替换无法撤销。</div></div>
+</div>
+<div class="card"><div class="field"><label>转换计划</label>
+<div>1,284 个视频 · 86.3 GB · 可用空间 120.5 GB</div>
+<div class="help">852 个保留视频流 · 432 个重新编码 · 2 个跳过</div>
+<div class="help">重编码可能降低画质，部分私有元数据可能丢失。</div>
+<div class="choice-row"><span class="check on">我已核对范围，同意删除转换成功的原件</span></div>
+</div></div>
+</div></div>
+<div class="runbar"><div class="status"><div class="line"><span class="dot"></span>请核对转换计划</div></div>
+<span class="btn ghost">FFmpeg 目录…</span><span class="btn primary wide">确认替换并删除原件</span></div>
+</div></div></div>
+<script src="components.js"></script></body></html>

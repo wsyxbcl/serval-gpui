@@ -61,6 +61,7 @@ pub const DESIGN_STATES: &[&str] = &[
     "xmp-backups",
     "volunteer-progress",
     "media-redaction",
+    "transcode",
     "caracal-writeback",
     "extract-events",
     "extract-from-data",
@@ -89,6 +90,7 @@ pub struct Waxbill {
     /// Screens that are only paths, checkboxes and choices.
     simple: HashMap<ScreenId, Entity<SimpleForm>>,
     translate: Entity<TranslateForm>,
+    pub(crate) conversion: crate::transcode_screen::Conversion,
     redaction: Entity<crate::redaction_screen::Redaction>,
     pub(crate) progress: Entity<crate::progress::Progress>,
     browse: Entity<crate::browse::Browse>,
@@ -188,6 +190,7 @@ impl Waxbill {
             simple,
             translate,
             browse,
+            conversion: Default::default(),
             redaction: cx.new(|cx| crate::redaction_screen::Redaction::new(window, cx)),
             progress: cx.new(|_| Default::default()),
             update,
@@ -247,6 +250,10 @@ impl Waxbill {
                 app.screen = ScreenId::XmpUpdate;
                 app.handoff = Some(crate::writeback_screen::Page::example());
                 app.serval = example_serval("0.8.3-rc.2", "serval");
+            }
+            Some("transcode") => {
+                app.screen = ScreenId::Transcode;
+                app.conversion.source = launch.open;
             }
             Some("media-redaction") => {
                 app.screen = ScreenId::Redaction;
@@ -510,13 +517,21 @@ impl Waxbill {
     }
 
     pub(crate) fn tools_busy(&self, cx: &App) -> bool {
-        self.progress.read(cx).busy || self.redaction.read(cx).stop.is_some()
+        self.conversion.stop.is_some()
+            || self.progress.read(cx).busy
+            || self.redaction.read(cx).stop.is_some()
     }
     pub(crate) fn page_top(&self) {
         self.page_scroll.set_offset(point(px(0.), px(0.)));
     }
     /// Show a screen; it is also where the next launch opens.
     pub(crate) fn go(&mut self, screen: ScreenId, cx: &mut Context<Self>) {
+        if self.conversion.stop.is_some() {
+            return;
+        }
+        if screen != ScreenId::Transcode {
+            self.conversion.approved = false;
+        }
         if let Some(page) = &self.handoff {
             if page.writing() {
                 return;
@@ -910,7 +925,10 @@ impl Waxbill {
     fn screen_has_help(&self) -> bool {
         self.handoff.is_none()
             && (self.form().is_some()
-                || matches!(self.screen, ScreenId::Browse | ScreenId::Progress))
+                || matches!(
+                    self.screen,
+                    ScreenId::Browse | ScreenId::Progress | ScreenId::Transcode
+                ))
     }
 
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1314,6 +1332,17 @@ impl Waxbill {
 
         let content = if let Some(page) = &self.handoff {
             self.render_handoff(page, cx)
+        } else if self.screen == ScreenId::Transcode {
+            v_flex()
+                .gap(tokens.px("space-5"))
+                .child(self.render_heading(
+                    t(
+                        "将文件夹及子文件夹中的 AVI 和 MOV 转为 MP4，保留目录结构。",
+                        "Convert AVI and MOV files to MP4, keeping the folder structure.",
+                    ),
+                    cx,
+                ))
+                .child(self.conversion_form(cx))
         } else if self.screen == ScreenId::Progress {
             v_flex()
                 .gap(tokens.px("space-5"))
@@ -1387,6 +1416,10 @@ impl Waxbill {
             .min_w_0()
             .h_full()
             .child(body)
+            .when(
+                self.handoff.is_none() && self.screen == ScreenId::Transcode,
+                |column| column.child(self.conversion_bar(vp, cx)),
+            )
             .children(bar.map(|bar| {
                 let entity = cx.entity();
                 run_bar(
