@@ -169,11 +169,13 @@ impl Profile {
             return Ok(false);
         }
         // For slow cameras require both durations to match their respective
-        // frame counts at the same rate, allowing for muxer rounding.
+        // frame counts at the same rate. Container duration can include
+        // a short audio tail, including AAC padding after conversion.
+        let tolerance = if self.channels.is_some() { 0.06 } else { 0.01 };
         Ok(close
             || self.frame_seconds.is_some_and(|period| {
-                (self.duration - declared as f64 * period).abs() <= 0.01
-                    && (out.duration - frames as f64 * period).abs() <= 0.01
+                (self.duration - declared as f64 * period).abs() <= tolerance
+                    && (out.duration - frames as f64 * period).abs() <= tolerance
             }))
     }
 
@@ -259,7 +261,7 @@ impl Profile {
                 "MP4 stream, frame count, duration or time mismatch",
             ));
         }
-        if replace {
+        if replace && (self.copy_video || self.copy_audio) {
             // A successful mux can still contain an undecodable copied stream.
             let mut decode = command(&tools.ffmpeg);
             decode

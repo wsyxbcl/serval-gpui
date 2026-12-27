@@ -24,14 +24,17 @@ Never remember consent. Explain that quality and private metadata can be lost.
   continuous tmcd track. Check output frames against the FFmpeg count, allowing
   up to two frames of AVI header error after checking the RIFF length. A duration
   difference above 250 ms requires matching nominal and average rates and both
-  durations must agree with their respective frame counts at that rate within 10 ms.
+  durations must agree with their respective frame counts at that rate within 10 ms
+  for silent video or 60 ms for video with an audio track.
   Do not invent a camera time from mtime. Reject ambiguous streams, rotations and times.
 - Skip colliding destinations as groups, including existing MP4s and orphan sidecars.
   Copy .xmp or .XMP. In replacement mode also migrate timestamped Serval backups.
   Force the staged video and sidecars to disk only for replacement. Separate exports
   keep originals and use the same no-overwrite publication without per-file sync.
-  Keep the original group until the staged MP4 passes stream and full decode checks
-  and the entire new group is verified. Never clobber an existing file.
+  Check every output with ffprobe. When replacing, also decode the staged MP4
+  in full if any stream was copied. Fully re-encoded files already passed FFmpeg
+  with error handling enabled. Verify the new group before deleting originals.
+  Never clobber an existing file.
 - Persist the current replacement in local settings storage before publishing. On
   interruption require a new review and confirmation. Check source and output identities
   before resuming cleanup. A receipt with no published MP4 and intact originals

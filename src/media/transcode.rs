@@ -507,7 +507,20 @@ mod tests {
                     .success()
             );
         };
-        generate(&avi, &["-c:v", "mjpeg"]);
+        // A low-rate AVI with audio extending 40 ms past its last video frame.
+        generate(
+            &avi,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=channel_layout=mono:sample_rate=48000:duration=2.04",
+                "-c:v",
+                "mjpeg",
+                "-c:a",
+                "pcm_s16le",
+            ],
+        );
         let mut bytes = fs::read(&avi).unwrap();
         // At 5 fps two extra frames in the AVI headers account for 400 ms.
         for (chunk, offset) in [(b"avih", 16), (b"strh", 32)] {

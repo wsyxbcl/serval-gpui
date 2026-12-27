@@ -13,6 +13,9 @@ Rules:
 
 ## Agent Work
 
+- [x] Allow audio tails in low-rate AVI conversions and reserve extra decode checks for
+  replacements that copy at least one stream.
+
 - [x] Prepare Waxbill 2.1.0-rc.6 for joint testing with Serval 0.8.3-rc.3 on Windows, Linux and macOS.
 
 - [x] Accept compact timezone offsets and verify frame-count drift in slow AVI recordings.
