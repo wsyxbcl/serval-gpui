@@ -5,7 +5,7 @@ use crate::{
     run_bar::{Bar, Tone as BarTone, run_bar},
     screens::{
         ScreenId,
-        form::{Tone, card, field, help_line, pick_folder},
+        form::{Tone, accept_path_drop, card, field, help_line, pick_folder},
     },
     settings::{self, Settings},
     theme::TokensExt,
@@ -35,6 +35,7 @@ pub struct Conversion {
     progress: Progress,
     report: Option<Report>,
     error: Option<String>,
+    inspection_cancelled: bool,
     pub stop: Option<Arc<AtomicBool>>,
 }
 
@@ -57,6 +58,7 @@ impl Conversion {
         self.progress = Progress::default();
         self.report = None;
         self.error = None;
+        self.inspection_cancelled = false;
     }
     pub fn cancel(&self) {
         if let Some(stop) = &self.stop {
@@ -174,9 +176,7 @@ impl Waxbill {
                 let cancelled = view.stop.take().is_some_and(|s| s.load(Ordering::Relaxed));
                 match result {
                     Ok(Finished::Converted(r)) => view.report = Some(r),
-                    _ if cancelled => {
-                        view.error = Some(t("已取消检查", "Inspection cancelled").into())
-                    }
+                    _ if cancelled && view.total == 0 => view.inspection_cancelled = true,
                     Ok(Finished::Inspected(plan)) => view.plan = Some(plan),
                     Err(e) => view.error = Some(e.to_string()),
                 }
@@ -187,6 +187,20 @@ impl Waxbill {
         .detach();
     }
 
+    fn set_conversion_folder(&mut self, source: bool, path: PathBuf, cx: &mut Context<Self>) {
+        let view = &mut self.conversion;
+        if view.stop.is_some() {
+            return;
+        }
+        view.reset();
+        if source {
+            view.source = Some(path);
+        } else {
+            view.output = Some(path);
+        }
+        cx.notify();
+    }
+
     fn folder_field(&self, source: bool, cx: &mut Context<Self>) -> Div {
         let view = &self.conversion;
         let (id, label, path) = if source {
@@ -194,11 +208,11 @@ impl Waxbill {
         } else {
             ("tc-output", t("输出位置", "Output folder"), &view.output)
         };
-        field(label, cx).child(
+        let row = field(label, cx).child(
             ui::field_row(cx)
                 .child(ui::path_display(
                     path.as_ref().map(|p| p.display().to_string()),
-                    t("请选择文件夹", "Choose a folder"),
+                    t("选择或拖入文件夹", "Choose or drop a folder"),
                     None,
                     cx,
                 ))
@@ -206,21 +220,19 @@ impl Waxbill {
                     ui::outline_button(id, t("选择…", "Choose…"), view.stop.is_some(), cx)
                         .on_click(cx.listener(move |_, _, window, cx| {
                             pick_folder(window, cx, move |app: &mut Self, path, _, cx| {
-                                let view = &mut app.conversion;
-                                if view.stop.is_some() {
-                                    return;
-                                }
-                                view.reset();
-                                if source {
-                                    view.source = Some(path);
-                                } else {
-                                    view.output = Some(path);
-                                }
-                                cx.notify();
+                                app.set_conversion_folder(source, path, cx);
                             });
                         })),
                 ),
-        )
+        );
+        let entity = cx.entity();
+        accept_path_drop(row, cx, move |path, _, cx| {
+            if path.is_dir() {
+                entity.update(cx, |app, cx| {
+                    app.set_conversion_folder(source, path.to_owned(), cx)
+                });
+            }
+        })
     }
 
     pub fn conversion_form(&self, cx: &mut Context<Self>) -> Div {
@@ -443,8 +455,13 @@ impl Waxbill {
                 t("请等待当前任务结束", "Wait for the running task").into(),
             )
         } else if let Some(r) = &view.report {
-            if r.cancelled {
-                (BarTone::Warning, t("已取消", "Cancelled").into())
+            if r.pending || r.interrupted || !r.errors.is_empty() && r.progress.written == 0 {
+                (
+                    BarTone::Danger,
+                    t("请检查上方提示", "Check the message above").into(),
+                )
+            } else if r.cancelled {
+                (BarTone::Idle, t("已取消", "Cancelled").into())
             } else if !r.errors.is_empty() || r.progress.done != view.total {
                 (
                     BarTone::Warning,
@@ -456,9 +473,14 @@ impl Waxbill {
                     t("转换完成", "Conversion finished").into(),
                 )
             }
+        } else if view.inspection_cancelled {
+            (
+                BarTone::Idle,
+                t("已取消检查", "Inspection cancelled").into(),
+            )
         } else if view.error.is_some() {
             (
-                BarTone::Warning,
+                BarTone::Danger,
                 t("请检查上方提示", "Check the message above").into(),
             )
         } else if let Some(p) = &view.plan {

@@ -95,17 +95,20 @@ impl Directory {
     pub fn read(dir: &Path) -> io::Result<Self> {
         let mut index = Self::default();
         for entry in fs::read_dir(dir)? {
-            let name = entry?
-                .file_name()
-                .into_string()
-                .map_err(|_| invalid(format!("Non-Unicode name in {}", dir.display())))?;
-            index
-                .names
-                .entry(name.to_lowercase())
-                .or_default()
-                .push(name);
+            index.insert(&entry?)?;
         }
         Ok(index)
+    }
+    fn insert(&mut self, entry: &fs::DirEntry) -> io::Result<()> {
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| invalid(format!("Non-Unicode name: {}", entry.path().display())))?;
+        self.names
+            .entry(name.to_lowercase())
+            .or_default()
+            .push(name);
+        Ok(())
     }
     fn companions<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a String> {
         let prefix = format!("{}.xmp", name.to_lowercase());
@@ -162,7 +165,7 @@ pub(super) fn scan(
     while let Some(dir) = dirs.pop() {
         check_stop(stop)?;
         let out = output.join(dir.strip_prefix(root).map_err(invalid)?);
-        let input = Directory::read(&dir)?;
+        let mut input = Directory::default();
         let existing = if replace {
             None
         } else if exists(&out)? {
@@ -173,13 +176,13 @@ pub(super) fn scan(
         } else {
             Some(Directory::default())
         };
-        let dest = existing.as_ref().unwrap_or(&input);
         let mut videos = Vec::new();
         let mut reserved = BTreeSet::new();
         let mut duplicates = BTreeSet::new();
         for entry in fs::read_dir(&dir)? {
             check_stop(stop)?;
             let entry = entry?;
+            input.insert(&entry)?;
             let path = entry.path();
             let ty = entry.file_type()?;
             if ty.is_dir() && !ty.is_symlink() {
@@ -199,6 +202,7 @@ pub(super) fn scan(
                 videos.push((path, dst, key));
             }
         }
+        let dest = existing.as_ref().unwrap_or(&input);
         videos.sort();
         for (src, dst, key) in videos {
             check_stop(stop)?;

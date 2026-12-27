@@ -63,6 +63,7 @@ pub(crate) struct Stream {
     pub(crate) index: u32,
     pub(crate) codec_type: String,
     pub(crate) codec_name: Option<String>,
+    pub(crate) codec_tag_string: Option<String>,
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
     pub(crate) pix_fmt: Option<String>,

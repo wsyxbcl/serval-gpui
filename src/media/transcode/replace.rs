@@ -189,14 +189,20 @@ impl Receipt {
                 if !exists(&path)? {
                     continue;
                 }
-                let actual = path.canonicalize()?;
                 let known = self.pairs[1..].iter().any(|pair| {
                     let expected = if base == &video.src {
                         &pair.src
                     } else {
                         &pair.dst
                     };
-                    expected == &path || expected.canonicalize().is_ok_and(|v| v == actual)
+                    if expected == &path {
+                        return true;
+                    }
+                    // Only the alternate spelling can alias a planned sidecar.
+                    if !expected.as_os_str().eq_ignore_ascii_case(path.as_os_str()) {
+                        return false;
+                    }
+                    matches!((expected.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b)
                 });
                 if !known {
                     return Err(invalid("Unexpected sidecar. Review before cleanup"));

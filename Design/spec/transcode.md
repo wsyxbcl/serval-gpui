@@ -3,6 +3,7 @@
 [Maintenance tool](../boards/transcode.html) · [Shell](shell.md)
 
 Use a centered form with the standard path fields, segmented control and bottom run bar.
+Pick or drop a single folder on either path field. A new selection clears the plan and consent.
 Choose an AVI/MOV tree. Export to a separate folder by default, preserving the tree under
 the exact chosen root. Replace in place is explicit and hides the destination picker.
 Inspect on a background thread before starting. Show eligible counts, remux versus video
@@ -13,6 +14,10 @@ Never remember consent. Explain that quality and private metadata can be lost.
 - Convert one video at a time. Reuse FFmpeg discovery and cancellation with Redaction.
   Copy compatible H.264 streams and AAC, encode other supported video as H.264 and
   audio as AAC. Preserve silence, channel count, source mtime and known creation times.
+  Match MP4 creation times at whole-second precision. Preserve literal unzoned
+  clock values without applying the host timezone. Preserve and check a single
+  continuous tmcd track. Check output frames against the FFmpeg count, allowing
+  up to two frames of AVI header error within the duration limit.
   Do not invent a camera time from mtime. Reject ambiguous streams, rotations and times.
 - Skip colliding destinations as groups, including existing MP4s and orphan sidecars.
   Copy .xmp or .XMP. In replacement mode also migrate timestamped Serval backups.
@@ -20,7 +25,9 @@ Never remember consent. Explain that quality and private metadata can be lost.
   and the entire new group is verified. Never clobber an existing file.
 - Persist the current replacement in local settings storage before publishing. On
   interruption require a new review and confirmation. Check source and output identities
-  before resuming cleanup. Preserve conflicts for manual review. Cancel stops scheduling
+  before resuming cleanup. A receipt with no published MP4 and intact originals
+  is discarded under lock on the next confirmed run. Preserve conflicts for manual review. Cancel stops scheduling
   and lets a started cleanup finish. Completed replacements cannot be undone.
+- Report cancellation as idle. Use danger for errors and pending recovery, and warning for partial results.
 - Show progress, actual byte change and per-file failures. Offer a local CSV record
   with both paths. Remind users to read tags again after conversions.

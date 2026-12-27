@@ -159,8 +159,9 @@ impl Plan {
                 }
             }
         }
+        let source_dir = video.src.parent().unwrap();
         if parent.canonicalize()? != parent
-            || video.src.parent().unwrap().canonicalize()? != video.src.parent().unwrap()
+            || (source_dir != parent && source_dir.canonicalize()? != source_dir)
         {
             return Err(invalid("Directory changed"));
         }
@@ -226,8 +227,15 @@ impl Plan {
             .open(journal.with_extension("lock"))?;
         lock.try_lock()
             .map_err(|_| invalid("Another conversion is active for this folder"))?;
-        if self.replacing() && replace::load(&journal, &self.root)? != self.resume {
-            return Err(invalid("Recovery state changed. Inspect again"));
+        if self.replacing() {
+            if replace::load(&journal, &self.root)? != self.resume {
+                return Err(invalid("Recovery state changed. Inspect again"));
+            }
+            // With the lock held, load has verified that a pre-publication
+            // receipt has no MP4 and all originals are intact.
+            if self.resume.is_none() && exists(&journal)? {
+                fs::remove_file(&journal)?;
+            }
         }
         let (file, log) = tempfile::Builder::new()
             .prefix("conversion-")
@@ -430,6 +438,13 @@ mod tests {
             );
         };
         generate(&avi, &["-c:v", "mjpeg"]);
+        // Cheap AVI writers can overstate the duration by two frames in both headers.
+        let mut bytes = fs::read(&avi).unwrap();
+        for (chunk, offset) in [(b"avih", 16), (b"strh", 32)] {
+            let pos = bytes.windows(4).position(|w| w == chunk).unwrap() + 8 + offset;
+            bytes[pos..pos + 4].copy_from_slice(&12_u32.to_le_bytes());
+        }
+        fs::write(&avi, bytes).unwrap();
         generate(
             &mov,
             &[
@@ -442,7 +457,9 @@ mod tests {
                 "-c:a",
                 "pcm_s16le",
                 "-metadata",
-                "creation_time=2024-10-11T12:34:56Z",
+                "creation_time=2024-10-11T12:34:56.123Z",
+                "-timecode",
+                "12:14:05:01",
                 "-movflags",
                 "use_metadata_tags",
             ],
@@ -460,6 +477,23 @@ mod tests {
             |_, _| {},
         )
         .unwrap();
+        // Simulate interruption after journaling, before publishing the AVI.
+        fs::create_dir_all(&state).unwrap();
+        let journal = replace::journal_path(&state, &stale.root);
+        let pairs = &stale
+            .jobs
+            .iter()
+            .find(|job| job.pairs[0].src.ends_with("a.avi"))
+            .unwrap()
+            .pairs;
+        Receipt::save(
+            pairs,
+            replace::hashes(pairs, &stop).unwrap(),
+            &avi,
+            &journal,
+            &stop,
+        )
+        .unwrap();
         fs::write(src.join("b.MOV.xmp"), "updated after inspection").unwrap();
         let report = stale
             .execute(&stop, |p| {
@@ -470,6 +504,7 @@ mod tests {
             .unwrap();
         assert!(report.cancelled && report.errors.len() == 1 && mov.exists() && avi.exists());
         assert!(!src.join("b.mp4").exists());
+        assert!(!report.pending && !journal.exists());
         stop.store(false, Ordering::Relaxed);
         let original_time = mov.metadata().unwrap().modified().unwrap();
         for output in [Some(out.as_path()), None] {

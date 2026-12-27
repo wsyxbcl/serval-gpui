@@ -13,6 +13,10 @@ Rules:
 
 ## Agent Work
 
+- [x] Verify AVI header drift, continuous MOV timecode and whole-second creation times.
+  Reuse the source directory index, retire stale pre-publication receipts under lock,
+  accept folder drops and align cancellation and error announcements with the run bar.
+
 - [x] Reuse bounded photo workers, drain edits before video export and suppress cancellation errors.
 
 - [x] Share FFmpeg probes and add AVI/MOV conversion with verified in-place replacement, XMP migration and recovery.

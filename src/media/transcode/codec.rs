@@ -1,7 +1,7 @@
 //! Conversion is allowed to preserve streams. Redaction has stricter rules.
 use super::{check_stop, invalid};
 use crate::media::ffmpeg::{self, Tools, changes_display, command, run};
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use std::{io, path::Path, sync::atomic::AtomicBool};
 
 #[derive(Debug, PartialEq)]
@@ -12,17 +12,59 @@ pub(super) struct Profile {
     size: (u32, u32),
     duration: f64,
     frames: Option<u64>,
-    time: Option<DateTime<FixedOffset>>,
+    time: Option<DateTime<Utc>>,
+    timecode: Option<String>,
+}
+
+// MP4 headers store whole seconds. Keep an unzoned camera clock literal
+// independent of the computer's timezone. Never pick between conflicting clocks.
+fn creation_time(raw: &str) -> io::Result<DateTime<Utc>> {
+    let seconds = if let Ok(t) = DateTime::parse_from_rfc3339(raw) {
+        t.timestamp()
+    } else {
+        [
+            "%Y-%m-%d %H:%M:%S%.f",
+            "%Y-%m-%dT%H:%M:%S%.f",
+            "%Y:%m:%d %H:%M:%S%.f",
+        ]
+        .into_iter()
+        .find_map(|fmt| NaiveDateTime::parse_from_str(raw, fmt).ok())
+        .ok_or_else(|| invalid(format!("Unsupported creation time: {raw}")))?
+        .and_utc()
+        .timestamp()
+    };
+    DateTime::from_timestamp(seconds, 0).ok_or_else(|| invalid("Invalid creation time"))
 }
 
 impl Profile {
     pub fn read(tools: &Tools, path: &Path, stop: &AtomicBool) -> io::Result<Self> {
         check_stop(stop)?;
         let probe = ffmpeg::probe(tools, path, stop)?;
-        let mut videos = probe.streams.iter().filter(|s| s.codec_type == "video");
-        let video = videos.next().ok_or_else(|| invalid("Missing video"))?;
+        let video = probe
+            .streams
+            .iter()
+            .find(|s| s.codec_type == "video")
+            .ok_or_else(|| invalid("Missing video"))?;
         let audio = probe.streams.iter().find(|s| s.codec_type == "audio");
-        if probe.streams.len() != 1 + usize::from(audio.is_some())
+        // FFmpeg can regenerate a single, continuous QuickTime timecode
+        // track from its start code. Discontinuous or unknown tracks are unsafe.
+        let track = probe.streams.iter().find(|s| {
+            s.codec_type == "data"
+                && s.codec_tag_string.as_deref() == Some("tmcd")
+                && s.nb_frames.as_deref() == Some("1")
+        });
+        let timecode = track
+            .map(|s| {
+                s.tags
+                    .get("timecode")
+                    .filter(|code| {
+                        !code.is_empty() && video.tags.get("timecode").is_none_or(|v| v == *code)
+                    })
+                    .cloned()
+                    .ok_or_else(|| invalid("Missing or conflicting timecode"))
+            })
+            .transpose()?;
+        if probe.streams.len() != 1 + usize::from(audio.is_some()) + usize::from(track.is_some())
             || video.disposition.get("attached_pic") == Some(&1)
             || video.side_data_list.iter().any(changes_display)
         {
@@ -53,7 +95,7 @@ impl Profile {
         .flatten()
         {
             for part in raw.split(';') {
-                let value = DateTime::parse_from_rfc3339(part.trim()).map_err(invalid)?;
+                let value = creation_time(part.trim())?;
                 if time.is_some_and(|t| t != value) {
                     return Err(invalid("Conflicting creation times"));
                 }
@@ -67,6 +109,7 @@ impl Profile {
             channels,
             size,
             time,
+            timecode,
             frames: video.nb_frames.as_deref().and_then(|v| v.parse().ok()),
             duration: probe
                 .format
@@ -121,16 +164,44 @@ impl Profile {
             cmd.arg("-metadata")
                 .arg(format!("creation_time={}", t.to_rfc3339()));
         }
-        cmd.args(["-movflags", "+faststart", "-f", "mp4"]).arg(dst);
-        run(cmd, stop)?;
+        if let Some(code) = &self.timecode {
+            cmd.arg("-timecode").arg(code);
+        }
+        cmd.args([
+            "-progress",
+            "pipe:1",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+        ])
+        .arg(dst);
+        let progress = run(cmd, stop)?;
+        // Trust the actual muxed frame count over an imprecise AVI header.
+        // This needs no additional scan of the input on a removable disk.
+        let frames = std::str::from_utf8(&progress)
+            .map_err(invalid)?
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix("frame="))
+            .and_then(|count| count.trim().parse::<u64>().ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| invalid("No video frames written"))?;
         let out = Self::read(tools, dst, stop)?;
+        let avi = src
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("avi"));
         if !out.copy_video
             || out.channels != self.channels
             || out.channels.is_some() && !out.copy_audio
             || out.size != self.size
             || out.time != self.time
             || (out.duration - self.duration).abs() > 0.25
-            || self.frames.is_some() && self.frames != out.frames
+            || self.timecode != out.timecode
+            || out.frames != Some(frames)
+            || self
+                .frames
+                .is_some_and(|n| n != frames && (!avi || n.abs_diff(frames) > 2))
         {
             return Err(invalid(
                 "MP4 stream, frame count, duration or time mismatch",

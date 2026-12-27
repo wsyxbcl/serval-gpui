@@ -87,10 +87,24 @@ pub fn count_folder(dir: &Path) -> FolderCount {
 /// Let a path field take a folder or file dropped from the file manager: the first path fills `input` as if it
 /// had been typed, so the form reacts through its usual `InputEvent::Change` subscription.
 pub fn accept_drop(field: Div, input: &Entity<InputState>, cx: &App) -> Div {
+    let input = input.clone();
+    accept_path_drop(field, cx, move |path, window, cx| {
+        input.update(cx, |input, cx| {
+            input.set_value(path.to_string_lossy().to_string(), window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    })
+}
+
+/// Share the drop target with forms that store native paths directly.
+pub fn accept_path_drop(
+    field: Div,
+    cx: &App,
+    apply: impl Fn(&Path, &mut Window, &mut App) + 'static,
+) -> Div {
     let tokens = cx.tokens();
     let tint = tokens.color("segmented-active-bg");
     let accent = tokens.color("accent");
-    let input = input.clone();
     field
         .p(px(4.))
         .mx(px(-4.))
@@ -100,11 +114,7 @@ pub fn accept_drop(field: Div, input: &Entity<InputState>, cx: &App) -> Div {
         .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(tint).border_color(accent))
         .on_drop(move |paths: &ExternalPaths, window, cx| {
             if let Some(path) = paths.paths().first() {
-                let path = path.to_string_lossy().to_string();
-                input.update(cx, |input, cx| {
-                    input.set_value(path, window, cx);
-                    cx.emit(InputEvent::Change);
-                });
+                apply(path, window, cx);
             }
         })
 }
