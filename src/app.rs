@@ -62,6 +62,7 @@ pub const DESIGN_STATES: &[&str] = &[
     "volunteer-progress",
     "media-redaction",
     "transcode",
+    "transcode-inspecting",
     "caracal-writeback",
     "extract-events",
     "extract-from-data",
@@ -250,6 +251,10 @@ impl Waxbill {
                 app.screen = ScreenId::XmpUpdate;
                 app.handoff = Some(crate::writeback_screen::Page::example());
                 app.serval = example_serval("0.8.3-rc.2", "serval");
+            }
+            Some("transcode-inspecting") => {
+                app.screen = ScreenId::Transcode;
+                app.conversion = crate::transcode_screen::Conversion::inspection_example();
             }
             Some("transcode") => {
                 app.screen = ScreenId::Transcode;

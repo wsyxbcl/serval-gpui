@@ -3,6 +3,27 @@
 <link rel="stylesheet" href="components.css"></head>
 <body>
 <h1 class="board">Convert media</h1>
+<div class="state" data-state="transcode-inspecting">
+<div class="state-label">媒体转码 · 扫描文件后检查视频格式</div>
+<!-- Only in-place replacement requires durable media and sidecars before cleanup. -->
+<div class="window" data-active="transcode"><div class="main">
+<div class="scroll"><div class="content">
+<h2 class="screen-title">媒体转码</h2>
+<p class="screen-sub">将文件夹及子文件夹中的 AVI 和 MOV 转为 MP4，保留目录结构。</p>
+<div class="card">
+<div class="field"><label>视频文件夹</label><div class="path-input"><div class="input"><span class="value">/data/2024_spring</span></div><span class="btn">选择…</span></div></div>
+<div class="field"><label>保存方式</label><div class="segmented"><span>导出到新目录</span><span class="on">原地替换</span></div>
+<div class="help">逐个验证 MP4 并迁移 XMP 和备份后删除原件。已完成的替换无法撤销。</div></div>
+</div>
+<div class="card"><div class="field"><label>候选视频</label>
+<div>1,285 个视频 · 86.4 GB · 可用空间 120.5 GB</div>
+<div class="help">1 个跳过 · 检查完成后显示可转换数量</div>
+</div></div>
+</div></div>
+<div class="runbar"><div class="status"><div class="line"><span class="dot"></span>正在检查视频格式 · 514 / 1,285</div>
+<div class="progress"><i style="width:40%"></i></div></div>
+<span class="btn primary">取消</span></div>
+</div></div></div>
 <div class="state" data-state="transcode">
 <div class="state-label">媒体转码 · 检查相机视频与拍摄时间，核对计划后确认替换</div>
 <!-- Only in-place replacement requires durable media and sidecars before cleanup. -->

@@ -48,6 +48,16 @@ pub struct Plan {
     pub free: Option<u64>,
 }
 
+#[derive(Default, Clone, Copy)]
+pub struct Inspection {
+    pub candidates: usize,
+    pub bytes: u64,
+    pub free: Option<u64>,
+    pub skipped: usize,
+    /// None while walking directories, then the number of completed probes.
+    pub checked: Option<usize>,
+}
+
 #[derive(Default, Clone)]
 pub struct Progress {
     pub current: PathBuf,
@@ -87,7 +97,7 @@ impl Plan {
         state: &Path,
         tools_dir: Option<&Path>,
         stop: &AtomicBool,
-        mut progress: impl FnMut(&Path, usize),
+        mut progress: impl FnMut(&Path, Inspection),
     ) -> io::Result<Self> {
         let root = root.canonicalize()?;
         let (output, replace) = match mode {
@@ -119,28 +129,53 @@ impl Plan {
             skipped: vec![],
             copy_video: 0,
         };
+        // Show the size of the batch before starting a process per file.
+        // Recovery already has its own receipt and needs no new codec probe.
+        let mut candidates = Vec::new();
+        let mut summary = Inspection {
+            free: plan.free,
+            ..Default::default()
+        };
         files::scan(&root, &output, replace, stop, |path, group| {
             if plan.resume.as_ref().is_some_and(|r| r.pairs[0].src == path) {
                 return Ok(());
             }
-            progress(&path, plan.total() + plan.skipped.len());
-            let item = group.and_then(|pairs| {
-                Ok(Job {
-                    profile: Profile::read(&plan.tools, &path, stop)?,
-                    pairs,
-                })
-            });
-            check_stop(stop)?;
-            match item {
-                Ok(job) => {
-                    plan.bytes += job.pairs[0].stamp.bytes;
-                    plan.copy_video += usize::from(job.profile.copy_video);
-                    plan.jobs.push(job);
+            match group {
+                Ok(pairs) => {
+                    summary.bytes += pairs[0].stamp.bytes;
+                    summary.candidates += 1;
+                    candidates.push(pairs);
                 }
-                Err(e) => plan.skipped.push((path, e.to_string())),
+                Err(e) => {
+                    plan.skipped.push((path.clone(), e.to_string()));
+                    summary.skipped += 1;
+                }
+            }
+            // Avoid queuing a GUI message for every directory entry.
+            if (summary.candidates + summary.skipped) % 128 == 1 {
+                progress(&path, summary);
             }
             Ok(())
         })?;
+        for (checked, pairs) in candidates.into_iter().enumerate() {
+            check_stop(stop)?;
+            let video = &pairs[0];
+            summary.checked = Some(checked);
+            progress(&video.src, summary);
+            match Profile::read(&plan.tools, &video.src, stop) {
+                Ok(profile) => {
+                    plan.bytes += video.stamp.bytes;
+                    plan.copy_video += usize::from(profile.copy_video);
+                    plan.jobs.push(Job { profile, pairs });
+                }
+                Err(e) => {
+                    check_stop(stop)?;
+                    plan.skipped.push((video.src.clone(), e.to_string()));
+                    summary.skipped += 1;
+                }
+            }
+        }
+        check_stop(stop)?;
         Ok(plan)
     }
 
@@ -470,15 +505,21 @@ mod tests {
         fs::write(src.join(backup), "old").unwrap();
         fs::write(src.join("b.MOV.xmp"), "new").unwrap();
         let stop = AtomicBool::new(false);
+        let mut probes = Vec::new();
         let stale = Plan::inspect(
             &src,
             SaveMode::ReplaceInPlace,
             &state,
             None,
             &stop,
-            |_, _| {},
+            |_, status| {
+                if let Some(done) = status.checked {
+                    probes.push((done, status.candidates, status.bytes));
+                }
+            },
         )
         .unwrap();
+        assert_eq!(probes, [(0, 2, stale.bytes), (1, 2, stale.bytes)]);
         // Simulate interruption after journaling, before publishing the AVI.
         fs::create_dir_all(&state).unwrap();
         let journal = replace::journal_path(&state, &stale.root);

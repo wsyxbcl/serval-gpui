@@ -13,7 +13,7 @@ use crate::{
 };
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
-use maze_serval_gpui::media::transcode::{Plan, Progress, Report, SaveMode};
+use maze_serval_gpui::media::transcode::{Inspection, Plan, Progress, Report, SaveMode};
 use std::{
     path::PathBuf,
     sync::{
@@ -33,6 +33,7 @@ pub struct Conversion {
     total: usize,
     skipped: usize,
     progress: Progress,
+    inspection: Option<Inspection>,
     report: Option<Report>,
     error: Option<String>,
     inspection_cancelled: bool,
@@ -49,13 +50,40 @@ fn size(n: u64) -> String {
     }
 }
 
+fn batch_summary(videos: usize, bytes: u64, free: Option<u64>) -> String {
+    format!(
+        "{} {} · {} · {} {}",
+        count(videos),
+        t("个视频", "videos"),
+        size(bytes),
+        t("可用空间", "Available space"),
+        free.map(size).unwrap_or_else(|| "—".into())
+    )
+}
+
 impl Conversion {
+    pub fn inspection_example() -> Self {
+        Self {
+            source: Some("/data/2024_spring".into()),
+            replace: true,
+            inspection: Some(Inspection {
+                candidates: 1285,
+                bytes: 86_400_000_000,
+                free: Some(120_500_000_000),
+                skipped: 1,
+                checked: Some(514),
+            }),
+            ..Default::default()
+        }
+    }
+
     fn reset(&mut self) {
         self.approved = false;
         self.plan = None;
         self.total = 0;
         self.skipped = 0;
         self.progress = Progress::default();
+        self.inspection = None;
         self.report = None;
         self.error = None;
         self.inspection_cancelled = false;
@@ -84,6 +112,12 @@ impl Waxbill {
     fn convert_or_stop(&mut self, cx: &mut Context<Self>) {
         if self.conversion.stop.is_some() {
             self.conversion.cancel();
+            cx.notify();
+            return;
+        }
+        if self.conversion.inspection.take().is_some() {
+            // The design preview has no background job to cancel.
+            self.conversion.inspection_cancelled = true;
             cx.notify();
             return;
         }
@@ -126,7 +160,7 @@ impl Waxbill {
         let task = cx.background_executor().spawn(async move {
             if let Some(plan) = plan {
                 plan.execute(&stop, |p| {
-                    let _ = tx.send(p.clone());
+                    let _ = tx.send((p.clone(), None));
                 })
                 .map(Finished::Converted)
             } else {
@@ -136,12 +170,14 @@ impl Waxbill {
                     &state.join("conversion"),
                     tools.as_deref(),
                     &stop,
-                    |path, done| {
-                        let _ = tx.send(Progress {
-                            current: path.to_owned(),
-                            done,
-                            ..Default::default()
-                        });
+                    |path, inspection| {
+                        let _ = tx.send((
+                            Progress {
+                                current: path.to_owned(),
+                                ..Default::default()
+                            },
+                            Some(inspection),
+                        ));
                     },
                 )
                 .map(Finished::Inspected)
@@ -159,7 +195,7 @@ impl Waxbill {
                 };
                 if let Some(p) = last {
                     let _ = this.update(cx, |app, cx| {
-                        app.conversion.progress = p;
+                        (app.conversion.progress, app.conversion.inspection) = p;
                         cx.notify();
                     });
                 }
@@ -173,6 +209,7 @@ impl Waxbill {
             let result = task.await;
             let _ = this.update(cx, |app, cx| {
                 let view = &mut app.conversion;
+                view.inspection = None;
                 let cancelled = view.stop.take().is_some_and(|s| s.load(Ordering::Relaxed));
                 match result {
                     Ok(Finished::Converted(r)) => view.report = Some(r),
@@ -237,7 +274,7 @@ impl Waxbill {
 
     pub fn conversion_form(&self, cx: &mut Context<Self>) -> Div {
         let view = &self.conversion;
-        let busy = view.stop.is_some();
+        let busy = view.stop.is_some() || view.inspection.is_some();
         let entity = cx.entity();
         let options = ui::segmented(
             "tc-mode",
@@ -279,16 +316,24 @@ impl Waxbill {
         }
         let mut body = v_flex().gap(cx.tokens().px("space-4")).child(fields);
         let mut issues = &[][..];
+        if let Some(check) = view.inspection {
+            let section = field(t("候选视频", "Candidate videos"), cx)
+                .child(batch_summary(check.candidates, check.bytes, check.free))
+                .child(help_line(
+                    format!(
+                        "{} {} · {}",
+                        count(check.skipped),
+                        t("个跳过", "skipped"),
+                        t("检查完成后显示可转换数量", "Final count after inspection")
+                    ),
+                    Tone::Quiet,
+                    cx,
+                ));
+            body = body.child(card(cx).child(section));
+        }
         if let Some(plan) = &view.plan {
             let mut section = field(t("转换计划", "Conversion plan"), cx)
-                .child(format!(
-                    "{} {} · {} · {} {}",
-                    count(plan.total()),
-                    t("个视频", "videos"),
-                    size(plan.bytes),
-                    t("可用空间", "Available space"),
-                    plan.free.map(size).unwrap_or_else(|| "—".into())
-                ))
+                .child(batch_summary(plan.total(), plan.bytes, plan.free))
                 .child(help_line(
                     format!(
                         "{} {} · {} {} · {} {}",
@@ -426,15 +471,28 @@ impl Waxbill {
 
     pub fn conversion_bar(&self, vp: ui::Viewport, cx: &mut Context<Self>) -> AnyElement {
         let view = &self.conversion;
-        let busy = view.stop.is_some();
+        let busy = view.stop.is_some() || view.inspection.is_some();
         let mut fraction = None;
         let blocked = !busy && (self.tools_busy(cx) || self.running_screen().is_some());
         let (tone, title) = if busy {
             let p = &view.progress;
-            if view.total == 0 {
+            if let Some(check) = view.inspection
+                && let Some(done) = check.checked
+            {
+                fraction = Some(done as f32 / check.candidates as f32);
                 (
                     BarTone::Running,
-                    format!("{} · {}", t("正在检查", "Inspecting"), count(p.done)),
+                    format!(
+                        "{} · {} / {}",
+                        t("正在检查视频格式", "Inspecting video formats"),
+                        count(done),
+                        count(check.candidates)
+                    ),
+                )
+            } else if view.total == 0 {
+                (
+                    BarTone::Running,
+                    t("正在扫描文件夹", "Scanning folders").into(),
                 )
             } else {
                 fraction = Some(p.done as f32 / view.total as f32);

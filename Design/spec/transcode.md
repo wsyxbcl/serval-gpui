@@ -6,8 +6,12 @@ Use a centered form with the standard path fields, segmented control and bottom 
 Pick or drop a single folder on either path field. A new selection clears the plan and consent.
 Choose an AVI/MOV tree. Export to a separate folder by default, preserving the tree under
 the exact chosen root. Replace in place is explicit and hides the destination picker.
-Inspect on a background thread before starting. Show eligible counts, remux versus video
-encoding, byte totals, available space and conflicts. Changing folders, mode or FFmpeg
+Inspect on a background thread before starting. Discover paths first and show candidate
+count, video bytes, available space and skipped paths. Count only files awaiting codec
+inspection as candidates. Show determinate progress while probing these candidates once.
+Keep the plan and consent checkbox hidden until inspection finishes. Cancellation drops
+the incomplete plan. Show final eligible counts, remux versus video encoding, byte totals,
+available space and conflicts. Changing folders, mode or FFmpeg
 invalidates the plan. Require the review checkbox before enabling the explicit replacement button.
 Never remember consent. Explain that quality and private metadata can be lost.
 
