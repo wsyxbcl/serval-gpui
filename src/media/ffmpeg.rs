@@ -70,6 +70,8 @@ pub(crate) struct Stream {
     pub(crate) bit_rate: Option<String>,
     pub(crate) channels: Option<u32>,
     pub(crate) nb_frames: Option<String>,
+    pub(crate) avg_frame_rate: Option<String>,
+    pub(crate) r_frame_rate: Option<String>,
     #[serde(default)]
     pub(crate) tags: BTreeMap<String, String>,
     #[serde(default)]

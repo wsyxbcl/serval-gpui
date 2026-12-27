@@ -13,6 +13,11 @@ Rules:
 
 ## Agent Work
 
+- [x] Accept compact timezone offsets and verify frame-count drift in slow AVI recordings.
+- [ ] Keep per-file durability barriers specific to in-place replacement.
+- [ ] Report video discovery and codec inspection separately before confirmation.
+- [ ] Review repeated reads during replacement independently from copy exports.
+
 - [x] Document performance and data integrity guidelines for large media batches in AGENTS.md.
 
 - [x] Verify AVI header drift, continuous MOV timecode and whole-second creation times.

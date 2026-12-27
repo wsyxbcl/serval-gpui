@@ -2,7 +2,12 @@
 use super::{check_stop, invalid};
 use crate::media::ffmpeg::{self, Tools, changes_display, command, run};
 use chrono::{DateTime, NaiveDateTime, Utc};
-use std::{io, path::Path, sync::atomic::AtomicBool};
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::Path,
+    sync::atomic::AtomicBool,
+};
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Profile {
@@ -12,6 +17,7 @@ pub(super) struct Profile {
     size: (u32, u32),
     duration: f64,
     frames: Option<u64>,
+    frame_seconds: Option<f64>,
     time: Option<DateTime<Utc>>,
     timecode: Option<String>,
 }
@@ -19,7 +25,10 @@ pub(super) struct Profile {
 // MP4 headers store whole seconds. Keep an unzoned camera clock literal
 // independent of the computer's timezone. Never pick between conflicting clocks.
 fn creation_time(raw: &str) -> io::Result<DateTime<Utc>> {
-    let seconds = if let Ok(t) = DateTime::parse_from_rfc3339(raw) {
+    let seconds = if let Ok(t) = DateTime::parse_from_rfc3339(raw)
+        .or_else(|_| DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f%z"))
+        .or_else(|_| DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%z"))
+    {
         t.timestamp()
     } else {
         [
@@ -34,6 +43,18 @@ fn creation_time(raw: &str) -> io::Result<DateTime<Utc>> {
         .timestamp()
     };
     DateTime::from_timestamp(seconds, 0).ok_or_else(|| invalid("Invalid creation time"))
+}
+
+// Treat the rate as fixed only when the nominal and average rates agree.
+fn frame_seconds(stream: &ffmpeg::Stream) -> Option<f64> {
+    let rate = stream.avg_frame_rate.as_deref()?;
+    if rate != stream.r_frame_rate.as_deref()? {
+        return None;
+    }
+    let (frames, seconds) = rate.split_once('/')?;
+    let frames = frames.parse::<u32>().ok()?;
+    let seconds = seconds.parse::<u32>().ok()?;
+    (frames > 0 && seconds > 0).then(|| f64::from(seconds) / f64::from(frames))
 }
 
 impl Profile {
@@ -110,12 +131,50 @@ impl Profile {
             size,
             time,
             timecode,
+            frame_seconds: frame_seconds(video),
             frames: video.nb_frames.as_deref().and_then(|v| v.parse().ok()),
             duration: probe
                 .format
                 .seconds()
                 .ok_or_else(|| invalid("Unknown duration"))?,
         })
+    }
+
+    fn timing_matches(&self, src: &Path, out: &Self, frames: u64) -> io::Result<bool> {
+        let close = (self.duration - out.duration).abs() <= 0.25;
+        if out.frames != Some(frames) {
+            return Ok(false);
+        }
+        let Some(declared) = self.frames.filter(|&n| n != frames) else {
+            return Ok(close);
+        };
+        if declared.abs_diff(frames) > 2
+            || !src
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("avi"))
+        {
+            return Ok(false);
+        }
+
+        // A cut-off AVI can look like an overreported frame count. Check the
+        // RIFF length before accepting a discrepancy, even at high frame rates.
+        let mut file = File::open(src)?;
+        let mut header = [0; 12];
+        file.read_exact(&mut header)?;
+        let length = u32::from_le_bytes(header[4..8].try_into().unwrap());
+        if &header[..4] != b"RIFF"
+            || &header[8..] != b"AVI "
+            || u64::from(length) + 8 > file.metadata()?.len()
+        {
+            return Ok(false);
+        }
+        // For slow cameras require both durations to match their respective
+        // frame counts at the same rate, allowing for muxer rounding.
+        Ok(close
+            || self.frame_seconds.is_some_and(|period| {
+                (self.duration - declared as f64 * period).abs() <= 0.01
+                    && (out.duration - frames as f64 * period).abs() <= 0.01
+            }))
     }
 
     pub fn convert(
@@ -188,20 +247,13 @@ impl Profile {
             .filter(|n| *n > 0)
             .ok_or_else(|| invalid("No video frames written"))?;
         let out = Self::read(tools, dst, stop)?;
-        let avi = src
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("avi"));
         if !out.copy_video
             || out.channels != self.channels
             || out.channels.is_some() && !out.copy_audio
             || out.size != self.size
             || out.time != self.time
-            || (out.duration - self.duration).abs() > 0.25
             || self.timecode != out.timecode
-            || out.frames != Some(frames)
-            || self
-                .frames
-                .is_some_and(|n| n != frames && (!avi || n.abs_diff(frames) > 2))
+            || !self.timing_matches(src, &out, frames)?
         {
             return Err(invalid(
                 "MP4 stream, frame count, duration or time mismatch",
@@ -217,5 +269,23 @@ impl Profile {
             run(decode, stop)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creation_time_preserves_compact_offsets_and_unzoned_clocks() {
+        let instant = creation_time("2024-10-11T12:34:56+08:00").unwrap();
+        for t in [
+            "2024-10-11T12:34:56+0800",
+            "2024-10-11 12:34:56.123+0800",
+            "2024-10-11 04:34:56",
+        ] {
+            assert_eq!(creation_time(t).unwrap(), instant);
+        }
+        assert!(creation_time("2024-10-11T12:34:56+0999").is_err());
     }
 }

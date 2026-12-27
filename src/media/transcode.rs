@@ -428,7 +428,7 @@ mod tests {
                         "-f",
                         "lavfi",
                         "-i",
-                        "testsrc2=size=320x240:rate=10:duration=1"
+                        "testsrc2=size=320x240:rate=5:duration=2"
                     ])
                     .args(args)
                     .arg(dst)
@@ -438,20 +438,20 @@ mod tests {
             );
         };
         generate(&avi, &["-c:v", "mjpeg"]);
-        // Cheap AVI writers can overstate the duration by two frames in both headers.
         let mut bytes = fs::read(&avi).unwrap();
+        // At 5 fps two extra frames in the AVI headers account for 400 ms.
         for (chunk, offset) in [(b"avih", 16), (b"strh", 32)] {
             let pos = bytes.windows(4).position(|w| w == chunk).unwrap() + 8 + offset;
             bytes[pos..pos + 4].copy_from_slice(&12_u32.to_le_bytes());
         }
-        fs::write(&avi, bytes).unwrap();
+        fs::write(&avi, &bytes).unwrap();
         generate(
             &mov,
             &[
                 "-f",
                 "lavfi",
                 "-i",
-                "anullsrc=channel_layout=mono:sample_rate=48000:duration=1",
+                "anullsrc=channel_layout=mono:sample_rate=48000:duration=2",
                 "-c:v",
                 "libx264",
                 "-c:a",
@@ -538,5 +538,22 @@ mod tests {
             );
         }
         assert!(!src.join(backup).exists());
+
+        // Remove the tail of a real AVI, retaining the video but truncating its index.
+        // A short file must never qualify for the header discrepancy exception.
+        let broken = src.join("truncated.avi");
+        fs::write(&broken, &bytes[..bytes.len() - 16]).unwrap();
+        let plan = Plan::inspect(
+            &src,
+            SaveMode::ReplaceInPlace,
+            &state,
+            None,
+            &stop,
+            |_, _| {},
+        )
+        .unwrap();
+        let report = plan.execute(&stop, |_| {}).unwrap();
+        assert_eq!(report.progress.written, 0);
+        assert!(broken.exists() && !src.join("truncated.mp4").exists());
     }
 }

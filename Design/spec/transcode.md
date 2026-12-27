@@ -14,10 +14,13 @@ Never remember consent. Explain that quality and private metadata can be lost.
 - Convert one video at a time. Reuse FFmpeg discovery and cancellation with Redaction.
   Copy compatible H.264 streams and AAC, encode other supported video as H.264 and
   audio as AAC. Preserve silence, channel count, source mtime and known creation times.
+  Accept explicit offsets such as +0800 and +08:00 as equivalent.
   Match MP4 creation times at whole-second precision. Preserve literal unzoned
   clock values without applying the host timezone. Preserve and check a single
   continuous tmcd track. Check output frames against the FFmpeg count, allowing
-  up to two frames of AVI header error within the duration limit.
+  up to two frames of AVI header error after checking the RIFF length. A duration
+  difference above 250 ms requires matching nominal and average rates and both
+  durations must agree with their respective frame counts at that rate within 10 ms.
   Do not invent a camera time from mtime. Reject ambiguous streams, rotations and times.
 - Skip colliding destinations as groups, including existing MP4s and orphan sidecars.
   Copy .xmp or .XMP. In replacement mode also migrate timestamped Serval backups.
