@@ -38,8 +38,8 @@
 
 ## Export performance
 
-- Assign destination names before starting workers. Use at most four concurrent JPEG edits,
-  keep metadata-only JPEG scans intact and run one FFmpeg export at a time.
+- Assign destination names before starting workers. Reuse up to four JPEG workers and publish completed photos as they finish.
+  Keep metadata-only JPEG scans intact. Wait for all photo edits before starting FFmpeg.
 - Estimate JPEG size from small strips of the edited image. Prefer quality 85, 75 or 65
   when the estimate fits within 5% of the original size. Recheck the actual encoded size.
   Allow up to 10% growth before retrying at a lower quality, stopping at 55. Size is a

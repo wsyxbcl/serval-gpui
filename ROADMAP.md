@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [x] Reuse bounded photo workers, drain edits before video export and suppress cancellation errors.
+
 - [x] Share FFmpeg probes and add AVI/MOV conversion with verified in-place replacement, XMP migration and recovery.
 
 - [x] Use the selected destination directly for custom output and show the resolved default path.

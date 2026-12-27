@@ -1,12 +1,12 @@
 //! Export JPEG and MP4 sharing copies into a separate, user-selected directory.
 use super::picture::{Picture, export_jpeg};
 use super::video::{self, Tools};
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, ScopedJoinHandle};
+use std::{sync::mpsc, thread};
 use tempfile::{NamedTempFile, TempPath};
 
 #[derive(Default, Debug)]
@@ -136,13 +136,47 @@ pub fn export_with_progress(
     // Bound decoded frames, not just active CPU time. Each UVL7 photo can
     // need two 68 MiB RGB buffers during a crop. Videos already use FFmpeg threads.
     let limit = thread::available_parallelism().map_or(1, |n| n.get().min(4));
-    thread::scope(|scope| {
-        let mut photos: VecDeque<PendingPhoto> = VecDeque::new();
+    let parallel = limit > 1 && picture != Picture::Unchanged;
+    thread::scope(|scope| -> io::Result<()> {
+        let (submit, work) = async_channel::bounded::<Photo>(limit);
+        let (send, completed) = mpsc::channel();
+        if parallel {
+            for _ in 0..limit {
+                let work = work.clone();
+                let send = send.clone();
+                thread::Builder::new().spawn_scoped(scope, move || {
+                    while let Ok(photo) = work.recv_blocking() {
+                        let result = if stop.load(Ordering::Relaxed) {
+                            Err(io::Error::from(io::ErrorKind::Interrupted))
+                        } else {
+                            std::panic::catch_unwind(|| {
+                                stage_jpeg(&photo.source, photo.file, metadata, picture)
+                            })
+                            .unwrap_or_else(|_| Err(io::Error::other("JPEG worker panicked")))
+                        };
+                        if send.send((photo.source, photo.target, result)).is_err() {
+                            break;
+                        }
+                    }
+                })?;
+            }
+        }
+        drop(work);
+        drop(send);
+        let mut pending = 0;
         while let Some((source, target)) = queue.pop() {
-            while photos.len() == limit || photos.front().is_some_and(|p| p.worker.is_finished()) {
-                if let Some(first) = photos.pop_front() {
-                    first.finish(&mut report, stop);
-                }
+            // Take the next completed photo regardless of dispatch order. Drain
+            // all outstanding edits before giving the CPU and memory to FFmpeg.
+            while pending > 0 {
+                let item = if pending == limit || video::is_video(&source) {
+                    completed.recv().map_err(io::Error::other)?
+                } else if let Ok(item) = completed.try_recv() {
+                    item
+                } else {
+                    break;
+                };
+                report.finish_photo(item, stop);
+                pending -= 1;
             }
             if stop.load(Ordering::Relaxed) {
                 break;
@@ -197,16 +231,15 @@ pub fn export_with_progress(
                     )?;
                     fs::OpenOptions::new().write(true).open(&path)?.sync_all()?;
                     path
-                } else if limit > 1 && picture != Picture::Unchanged {
-                    let input = source.clone();
-                    let worker = thread::Builder::new().spawn_scoped(scope, move || {
-                        stage_jpeg(&input, staged, metadata, picture)
-                    })?;
-                    photos.push_back(PendingPhoto {
-                        source: source.clone(),
-                        target: target.clone(),
-                        worker,
-                    });
+                } else if parallel {
+                    submit
+                        .try_send(Photo {
+                            source: source.clone(),
+                            target: target.clone(),
+                            file: staged,
+                        })
+                        .map_err(|_| io::Error::other("JPEG workers stopped"))?;
+                    pending += 1;
                     return Ok(());
                 } else {
                     stage_jpeg(&source, staged, metadata, picture)?
@@ -219,10 +252,12 @@ pub fn export_with_progress(
                 report.errors.push((source, e.to_string()));
             }
         }
-        for photo in photos {
-            photo.finish(&mut report, stop);
+        drop(submit);
+        for item in completed {
+            report.finish_photo(item, stop);
         }
-    });
+        Ok(())
+    })?;
     report.cancelled = stop.load(Ordering::Relaxed);
     Ok(report)
 }
@@ -264,27 +299,26 @@ fn stage_jpeg(
     Ok(staged.into_temp_path())
 }
 
-struct PendingPhoto<'scope> {
+struct Photo {
     source: PathBuf,
     target: PathBuf,
-    worker: ScopedJoinHandle<'scope, io::Result<TempPath>>,
-}
-
-impl PendingPhoto<'_> {
-    fn finish(self, report: &mut Report, stop: &AtomicBool) {
-        let result = self
-            .worker
-            .join()
-            .unwrap_or_else(|_| Err(io::Error::other("JPEG worker panicked")))
-            .and_then(|file| report.publish(file, &self.target, stop));
-        if let Err(error) = result {
-            report.errors.push((self.source, error.to_string()));
-        }
-    }
+    file: NamedTempFile,
 }
 
 impl Report {
-    // Publish only on the coordinator, in queue order for concurrently edited photos.
+    fn finish_photo(
+        &mut self,
+        (source, target, result): (PathBuf, PathBuf, io::Result<TempPath>),
+        stop: &AtomicBool,
+    ) {
+        if let Err(error) = result.and_then(|file| self.publish(file, &target, stop))
+            && !stop.load(Ordering::Relaxed)
+        {
+            self.errors.push((source, error.to_string()));
+        }
+    }
+
+    // Publish only on the coordinator. Names were assigned before dispatch.
     fn publish(&mut self, staged: TempPath, target: &Path, stop: &AtomicBool) -> io::Result<()> {
         if stop.load(Ordering::Relaxed) {
             return Ok(());
@@ -359,6 +393,7 @@ mod tests {
         };
         let cancelled = run(true);
         assert!(cancelled.cancelled);
+        assert!(cancelled.errors.is_empty());
         assert_eq!(fs::read_dir(&dst).unwrap().count(), cancelled.written);
         let report = run(false);
         assert_eq!(report.written + report.existing, 2);
@@ -369,6 +404,45 @@ mod tests {
             (16, 12)
         );
         assert_eq!(fs::read_dir(dst).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn video_starts_after_all_scheduled_photos_finish() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("camera");
+        let dst = tmp.path().join("share");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dst).unwrap();
+        // Picked names are popped in reverse order. Stop at the video boundary
+        // so this scheduling check does not need a real codec installation.
+        let mut inputs = vec![src.join("a.mp4")];
+        fs::write(&inputs[0], []).unwrap();
+        for i in 0..6 {
+            let path = src.join(format!("photo{i}.jpg"));
+            image::RgbImage::new(32, 32).save(&path).unwrap();
+            inputs.push(path);
+        }
+        let stop = AtomicBool::new(false);
+        let report = export_with_progress(
+            Inputs::Picked(&inputs),
+            &dst,
+            Default::default(),
+            Picture::Crop {
+                top: 0,
+                bottom: 2500,
+            },
+            None,
+            &stop,
+            |path, done| {
+                if path == inputs[0] {
+                    assert_eq!(done, 6);
+                    stop.store(true, Ordering::Relaxed);
+                }
+            },
+        )
+        .unwrap();
+        assert!(report.cancelled && report.errors.is_empty());
+        assert_eq!(report.written, 6);
     }
 
     #[test]
