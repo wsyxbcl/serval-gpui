@@ -13,6 +13,10 @@ Rules:
 
 ## Agent Work
 
+- [x] Prepare Waxbill 2.1.0-rc.7 for testing with Serval 0.8.3-rc.3.
+  Finish pending in-place conversions with rc.6 before switching to the new recovery format.
+- [ ] Review conversion, redaction and Caracal writeback UX before the 2.1.0 release.
+
 - [x] Disable conversion inputs consistently during inspection and handle zero candidates.
 
 - [x] Allow audio tails in low-rate AVI conversions and reserve extra decode checks for
