@@ -16,7 +16,8 @@ Rules:
 - [x] Accept compact timezone offsets and verify frame-count drift in slow AVI recordings.
 - [x] Keep per-file durability barriers specific to in-place replacement.
 - [x] Report video discovery and codec inspection separately before confirmation.
-- [ ] Review repeated reads during replacement independently from copy exports.
+- [x] Review replacement reads and test interrupted recovery with same-stamp content changes,
+  unavailable media, a blocked sidecar and cancellation. Keep full verification pending review.
 
 - [x] Document performance and data integrity guidelines for large media batches in AGENTS.md.
 

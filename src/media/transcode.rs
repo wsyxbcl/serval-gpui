@@ -413,8 +413,10 @@ mod tests {
     #[test]
     fn interrupted_publish_rechecks_content_before_removing_anything() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        let journal = root.join("receipt");
+        let base = tmp.path().canonicalize().unwrap();
+        let root = base.join("media");
+        fs::create_dir(&root).unwrap();
+        let journal = base.join("receipt");
         let stop = AtomicBool::new(false);
         let mut pairs = Vec::new();
         for ext in ["", ".xmp"] {
@@ -433,10 +435,41 @@ mod tests {
         )
         .unwrap();
         let record = replace::load(&journal, &root).unwrap().unwrap();
-        fs::write(&movie.dst, "different").unwrap();
+        // The local receipt survives loss of access to the media tree.
+        let offline = base.join("offline");
+        fs::rename(&root, &offline).unwrap();
+        assert!(record.finish(&journal, &stop).is_err());
+        assert!(journal.exists());
+        fs::rename(&offline, &root).unwrap();
+
+        // Neither a different source nor an unrelated MP4 can authorize cleanup,
+        // even when the timestamp and length have both been restored.
+        for (path, original, other) in [
+            (&movie.src, "original", "switched"),
+            (&movie.dst, "converted", "different"),
+        ] {
+            let stamp = files::Stamp::read(path).unwrap();
+            let rewrite = |contents: &str| {
+                fs::write(path, contents).unwrap();
+                File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(stamp.modified)
+                    .unwrap();
+                assert_eq!(files::Stamp::read(path).unwrap(), stamp);
+            };
+            rewrite(other);
+            assert!(record.finish(&journal, &stop).is_err());
+            assert!(movie.src.exists() && pairs[1].src.exists() && journal.exists());
+            rewrite(original);
+        }
+
+        // The MP4 has been published, but a directory blocks sidecar migration.
+        fs::create_dir(&pairs[1].dst).unwrap();
         assert!(record.finish(&journal, &stop).is_err());
         assert!(movie.src.exists() && pairs[1].src.exists() && journal.exists());
-        fs::write(&movie.dst, "converted").unwrap();
+        fs::remove_dir(&pairs[1].dst).unwrap();
         assert!(record.finish(&journal, &AtomicBool::new(true)).is_err());
         assert!(movie.src.exists());
         record.finish(&journal, &stop).unwrap();
