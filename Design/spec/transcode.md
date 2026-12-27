@@ -24,6 +24,8 @@ Never remember consent. Explain that quality and private metadata can be lost.
   Do not invent a camera time from mtime. Reject ambiguous streams, rotations and times.
 - Skip colliding destinations as groups, including existing MP4s and orphan sidecars.
   Copy .xmp or .XMP. In replacement mode also migrate timestamped Serval backups.
+  Force the staged video and sidecars to disk only for replacement. Separate exports
+  keep originals and use the same no-overwrite publication without per-file sync.
   Keep the original group until the staged MP4 passes stream and full decode checks
   and the entire new group is verified. Never clobber an existing file.
 - Persist the current replacement in local settings storage before publishing. On

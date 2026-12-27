@@ -118,7 +118,6 @@ pub(super) fn prepare_sidecar(pair: &Pair) -> io::Result<NamedTempFile> {
     let mut file = NamedTempFile::new_in(pair.dst.parent().unwrap())?;
     io::copy(&mut File::open(&pair.src)?, &mut file)?;
     file.as_file().set_modified(pair.stamp.modified)?;
-    file.as_file().sync_all()?;
     Ok(file)
 }
 
@@ -165,7 +164,9 @@ impl Receipt {
                 if cleaning {
                     return Err(invalid("Missing migrated XMP during cleanup"));
                 }
-                prepare_sidecar(p)?.persist_noclobber(&p.dst)?;
+                let sidecar = prepare_sidecar(p)?;
+                sidecar.as_file().sync_all()?;
+                sidecar.persist_noclobber(&p.dst)?;
             }
             let stamp = Stamp::read(&p.dst)?;
             let expected = if i == 0 { self.result } else { *hash };

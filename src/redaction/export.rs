@@ -229,7 +229,6 @@ pub fn export_with_progress(
                         metadata,
                         stop,
                     )?;
-                    fs::OpenOptions::new().write(true).open(&path)?.sync_all()?;
                     path
                 } else if parallel {
                     submit
@@ -295,7 +294,6 @@ fn stage_jpeg(
     picture: Picture,
 ) -> io::Result<TempPath> {
     staged.write_all(&export_jpeg(&fs::read(source)?, metadata, picture)?)?;
-    staged.as_file().sync_all()?;
     Ok(staged.into_temp_path())
 }
 

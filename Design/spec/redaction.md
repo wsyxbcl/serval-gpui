@@ -46,3 +46,5 @@
   target, not a guarantee. Never recompress a previous attempt.
 - Count completed files, including failures and skips. Cancel stops scheduling new work
   and discards unpublished copies. Existing destination files stay untouched.
+- These copies can be regenerated. Stage each one in its destination directory
+  and publish without overwriting. Do not force a disk sync per file.

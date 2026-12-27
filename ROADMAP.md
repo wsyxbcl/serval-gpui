@@ -14,7 +14,7 @@ Rules:
 ## Agent Work
 
 - [x] Accept compact timezone offsets and verify frame-count drift in slow AVI recordings.
-- [ ] Keep per-file durability barriers specific to in-place replacement.
+- [x] Keep per-file durability barriers specific to in-place replacement.
 - [ ] Report video discovery and codec inspection separately before confirmation.
 - [ ] Review repeated reads during replacement independently from copy exports.
 

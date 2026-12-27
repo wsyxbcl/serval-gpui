@@ -191,7 +191,9 @@ impl Plan {
             return Err(invalid("Empty MP4"));
         }
         file.set_modified(video.stamp.modified)?;
-        file.sync_all()?;
+        if self.replacing() {
+            file.sync_all()?;
+        }
         drop(file);
         for p in &job.pairs {
             p.check()?;
