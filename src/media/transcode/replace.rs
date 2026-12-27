@@ -1,44 +1,33 @@
 //! A single in-flight group per source tree. The journal lives in the user's
 //! config folder, never on the input disk. A matching name alone proves nothing.
 use super::{
-    check_stop,
+    Profile, Tools, check_stop,
     files::{Pair, Stamp, exists, sync_dir},
     invalid,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
 use tempfile::NamedTempFile;
 
-fn digest(path: &Path, stop: &AtomicBool) -> io::Result<[u8; 32]> {
-    let mut hash = Sha256::new();
-    let mut file = File::open(path)?;
-    let mut buf = vec![0; 256 * 1024];
-    loop {
-        check_stop(stop)?;
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            return Ok(hash.finalize().into());
-        }
-        hash.update(&buf[..n]);
-    }
-}
-
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Receipt {
     pub pairs: Vec<Pair>,
-    originals: Vec<[u8; 32]>,
-    result: [u8; 32],
+    result: Stamp,
 }
 
 pub(super) fn journal_path(base: &Path, root: &Path) -> PathBuf {
-    let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
-    base.join(format!("{key:x}.json"))
+    // FNV-1a is only a stable lookup key. load() checks the recorded paths.
+    let mut key = 0x6c62272e07bb014262b821756295c58d_u128;
+    for &byte in root.as_os_str().as_encoded_bytes() {
+        key ^= u128::from(byte);
+        key = key.wrapping_mul(0x0000000001000000000000000000013b);
+    }
+    base.join(format!("{key:032x}.json"))
 }
 
 // Even locally stored recovery data may be stale or edited. Only allow the
@@ -74,7 +63,6 @@ pub(super) fn load(path: &Path, root: &Path) -> io::Result<Option<Receipt>> {
     let receipt: Receipt = serde_json::from_reader(File::open(path)?)?;
     let pairs = &receipt.pairs;
     if pairs.is_empty()
-        || pairs.len() != receipt.originals.len()
         || !pairs[0].src.starts_with(root)
         || !pairs[0]
             .src
@@ -103,16 +91,6 @@ pub(super) fn load(path: &Path, root: &Path) -> io::Result<Option<Receipt>> {
     Ok(Some(receipt))
 }
 
-pub(super) fn hashes(pairs: &[Pair], stop: &AtomicBool) -> io::Result<Vec<[u8; 32]>> {
-    pairs
-        .iter()
-        .map(|p| {
-            p.check()?;
-            digest(&p.src, stop)
-        })
-        .collect()
-}
-
 pub(super) fn prepare_sidecar(pair: &Pair) -> io::Result<NamedTempFile> {
     pair.check()?;
     let mut file = NamedTempFile::new_in(pair.dst.parent().unwrap())?;
@@ -122,17 +100,10 @@ pub(super) fn prepare_sidecar(pair: &Pair) -> io::Result<NamedTempFile> {
 }
 
 impl Receipt {
-    pub fn save(
-        pairs: &[Pair],
-        originals: Vec<[u8; 32]>,
-        video: &Path,
-        journal: &Path,
-        stop: &AtomicBool,
-    ) -> io::Result<Self> {
+    pub fn save(pairs: &[Pair], video: &Path, journal: &Path) -> io::Result<Self> {
         let receipt = Self {
             pairs: pairs.to_vec(),
-            originals,
-            result: digest(video, stop)?,
+            result: Stamp::read(video)?,
         };
         let parent = journal.parent().unwrap();
         let mut file = NamedTempFile::new_in(parent)?;
@@ -144,44 +115,55 @@ impl Receipt {
         Ok(receipt)
     }
 
-    pub fn finish(&self, journal: &Path, stop: &AtomicBool) -> io::Result<u64> {
+    fn check_video(&self) -> io::Result<()> {
+        if Stamp::read(&self.pairs[0].dst)? != self.result {
+            return Err(invalid("Published MP4 changed. Originals kept"));
+        }
+        Ok(())
+    }
+
+    pub fn finish(
+        &self,
+        journal: &Path,
+        stop: &AtomicBool,
+        probe_on_resume: Option<&Tools>,
+    ) -> io::Result<u64> {
         let video = &self.pairs[0];
         let dir = video.src.parent().unwrap();
         if dir.canonicalize()? != dir {
             return Err(invalid("Source directory changed"));
         }
         let cleaning = !exists(&video.src)?;
-        let mut stamps = Vec::new();
-        for (i, (p, hash)) in self.pairs.iter().zip(&self.originals).enumerate() {
+        check_stop(stop)?;
+        if !cleaning {
+            video.check()?;
+        }
+        self.check_video()?;
+        if let Some(tools) = probe_on_resume {
+            Profile::read(tools, &video.dst, stop)?;
+        }
+
+        for pair in &self.pairs[1..] {
             check_stop(stop)?;
-            if !cleaning || exists(&p.src)? {
-                p.check()?;
-                if digest(&p.src, stop)? != *hash {
-                    return Err(invalid("Original changed after conversion"));
-                }
-            }
-            if i != 0 && !exists(&p.dst)? {
+            if !exists(&pair.dst)? {
                 if cleaning {
                     return Err(invalid("Missing migrated XMP during cleanup"));
                 }
-                let sidecar = prepare_sidecar(p)?;
+                let sidecar = prepare_sidecar(pair)?;
                 sidecar.as_file().sync_all()?;
-                sidecar.persist_noclobber(&p.dst)?;
+                sidecar.persist_noclobber(&pair.dst)?;
             }
-            let stamp = Stamp::read(&p.dst)?;
-            let expected = if i == 0 { self.result } else { *hash };
-            if digest(&p.dst, stop)? != expected {
-                return Err(invalid("Published file changed. Originals kept"));
-            }
-            stamps.push(stamp);
         }
         sync_dir(dir)?;
-        for (p, stamp) in self.pairs.iter().zip(&stamps) {
-            if Stamp::read(&p.dst)? != *stamp {
-                return Err(invalid("Published file changed"));
+        // Check the complete group before deleting its first member. Sidecars
+        // and backups retain the original byte count and modification time.
+        self.check_video()?;
+        for pair in &self.pairs[1..] {
+            if !cleaning || exists(&pair.src)? {
+                pair.check()?;
             }
-            if !cleaning || exists(&p.src)? {
-                p.check()?;
+            if Stamp::read(&pair.dst)? != pair.stamp {
+                return Err(invalid("Published XMP changed. Originals kept"));
             }
         }
         for base in [&video.src, &video.dst] {
@@ -222,6 +204,6 @@ impl Receipt {
         sync_dir(dir)?;
         fs::remove_file(journal)?;
         sync_dir(journal.parent().unwrap())?;
-        Ok(stamps[0].bytes)
+        Ok(self.result.bytes)
     }
 }

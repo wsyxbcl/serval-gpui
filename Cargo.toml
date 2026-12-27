@@ -18,8 +18,6 @@ hot-reload = ["gpui-kit/hot-reload"]
 inspector = ["gpui-kit/inspector"]
 
 [dependencies]
-# Check source and output identities before resuming interrupted replacements.
-sha2 = "0.10"
 kamadak-exif = "0.6.2"
 roxmltree = "0.21"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

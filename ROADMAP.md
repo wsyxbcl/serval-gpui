@@ -23,8 +23,8 @@ Rules:
 - [x] Accept compact timezone offsets and verify frame-count drift in slow AVI recordings.
 - [x] Keep per-file durability barriers specific to in-place replacement.
 - [x] Report video discovery and codec inspection separately before confirmation.
-- [x] Review replacement reads and test interrupted recovery with same-stamp content changes,
-  unavailable media, a blocked sidecar and cancellation. Keep full verification pending review.
+- [x] Replace full media hashes with size and modification checks. Probe the published MP4
+  on recovery. Test unreadable output, unavailable media, a blocked sidecar and cancellation.
 - [ ] Plan a separate file and media repair tool. Accept conversion and observation failures
   or folder scans. Export recovered or isolated copies only. Keep original media intact and
   offer read-only guidance for damaged volumes.

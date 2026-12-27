@@ -38,8 +38,11 @@ Never remember consent. Explain that quality and private metadata can be lost.
   with error handling enabled. Verify the new group before deleting originals.
   Never clobber an existing file.
 - Persist the current replacement in local settings storage before publishing. On
-  interruption require a new review and confirmation. Check source and output identities
-  before resuming cleanup. A receipt with no published MP4 and intact originals
+  interruption require a new review and confirmation. Compare sizes and modification
+  times against the receipt. On recovery also probe the published MP4 before moving
+  sidecars or removing originals. These checks avoid full media hashes and can miss
+  readable substitutions with identical sizes and timestamps. A receipt with no
+  published MP4 and intact originals
   is discarded under lock on the next confirmed run. Preserve conflicts for manual review. Cancel stops scheduling
   and lets a started cleanup finish. Completed replacements cannot be undone.
 - Report cancellation as idle. Use danger for errors and pending recovery, and warning for partial results.

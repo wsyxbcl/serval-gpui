@@ -130,7 +130,7 @@ impl Plan {
             copy_video: 0,
         };
         // Show the size of the batch before starting a process per file.
-        // Recovery already has its own receipt and needs no new codec probe.
+        // Recovery probes the published MP4 only after confirmation.
         let mut candidates = Vec::new();
         let mut summary = Inspection {
             free: plan.free,
@@ -211,11 +211,6 @@ impl Plan {
                 return Err(invalid("Destination sidecar appeared"));
             }
         }
-        let originals = if self.replacing() {
-            replace::hashes(&job.pairs, stop)?
-        } else {
-            vec![]
-        };
         // Release the handle before FFmpeg opens the temporary path on Windows.
         let temp = NamedTempFile::new_in(parent)?.into_temp_path();
         job.profile
@@ -235,9 +230,9 @@ impl Plan {
         }
         check_stop(stop)?;
         if self.replacing() {
-            let receipt = Receipt::save(&job.pairs, originals, &temp, journal, stop)?;
+            let receipt = Receipt::save(&job.pairs, &temp, journal)?;
             temp.persist_noclobber(&video.dst).map_err(|e| e.error)?;
-            receipt.finish(journal, stop)
+            receipt.finish(journal, stop, None)
         } else {
             let companion = job.pairs.get(1).map(replace::prepare_sidecar).transpose()?;
             check_stop(stop)?;
@@ -314,7 +309,11 @@ impl Plan {
                         }
                         self.convert(j, &journal, stop)
                     }),
-                None => self.resume.as_ref().unwrap().finish(&journal, stop),
+                None => self
+                    .resume
+                    .as_ref()
+                    .unwrap()
+                    .finish(&journal, stop, Some(&self.tools)),
             };
             let (status, reason) = match result {
                 Ok(bytes) => {
@@ -411,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_publish_rechecks_content_before_removing_anything() {
+    fn interrupted_publish_keeps_originals_until_the_group_is_ready() {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().canonicalize().unwrap();
         let root = base.join("media");
@@ -426,53 +425,34 @@ mod tests {
         }
         let movie = &pairs[0];
         fs::write(&movie.dst, "converted").unwrap();
-        Receipt::save(
-            &pairs,
-            replace::hashes(&pairs, &stop).unwrap(),
-            &movie.dst,
-            &journal,
-            &stop,
-        )
-        .unwrap();
+        Receipt::save(&pairs, &movie.dst, &journal).unwrap();
         let record = replace::load(&journal, &root).unwrap().unwrap();
         // The local receipt survives loss of access to the media tree.
         let offline = base.join("offline");
         fs::rename(&root, &offline).unwrap();
-        assert!(record.finish(&journal, &stop).is_err());
+        assert!(record.finish(&journal, &stop, None).is_err());
         assert!(journal.exists());
         fs::rename(&offline, &root).unwrap();
 
-        // Neither a different source nor an unrelated MP4 can authorize cleanup,
-        // even when the timestamp and length have both been restored.
-        for (path, original, other) in [
-            (&movie.src, "original", "switched"),
-            (&movie.dst, "converted", "different"),
-        ] {
-            let stamp = files::Stamp::read(path).unwrap();
-            let rewrite = |contents: &str| {
-                fs::write(path, contents).unwrap();
-                File::options()
-                    .write(true)
-                    .open(path)
-                    .unwrap()
-                    .set_modified(stamp.modified)
-                    .unwrap();
-                assert_eq!(files::Stamp::read(path).unwrap(), stamp);
-            };
-            rewrite(other);
-            assert!(record.finish(&journal, &stop).is_err());
-            assert!(movie.src.exists() && pairs[1].src.exists() && journal.exists());
-            rewrite(original);
-        }
+        // A different published size must block cleanup even before probing.
+        fs::write(&movie.dst, "truncated MP4").unwrap();
+        assert!(record.finish(&journal, &stop, None).is_err());
+        assert!(!pairs[1].dst.exists() && movie.src.exists());
+        fs::write(&movie.dst, "converted").unwrap();
+        let record = Receipt::save(&pairs, &movie.dst, &journal).unwrap();
 
         // The MP4 has been published, but a directory blocks sidecar migration.
         fs::create_dir(&pairs[1].dst).unwrap();
-        assert!(record.finish(&journal, &stop).is_err());
+        assert!(record.finish(&journal, &stop, None).is_err());
         assert!(movie.src.exists() && pairs[1].src.exists() && journal.exists());
         fs::remove_dir(&pairs[1].dst).unwrap();
-        assert!(record.finish(&journal, &AtomicBool::new(true)).is_err());
+        assert!(
+            record
+                .finish(&journal, &AtomicBool::new(true), None)
+                .is_err()
+        );
         assert!(movie.src.exists());
-        record.finish(&journal, &stop).unwrap();
+        record.finish(&journal, &stop, None).unwrap();
         assert!(!journal.exists() && !movie.src.exists() && !pairs[1].src.exists());
         assert_eq!(fs::read(&pairs[1].dst).unwrap(), b"original");
     }
@@ -575,14 +555,7 @@ mod tests {
             .find(|job| job.pairs[0].src.ends_with("a.avi"))
             .unwrap()
             .pairs;
-        Receipt::save(
-            pairs,
-            replace::hashes(pairs, &stop).unwrap(),
-            &avi,
-            &journal,
-            &stop,
-        )
-        .unwrap();
+        Receipt::save(pairs, &avi, &journal).unwrap();
         fs::write(src.join("b.MOV.xmp"), "updated after inspection").unwrap();
         let report = stale
             .execute(&stop, |p| {
@@ -627,6 +600,39 @@ mod tests {
             );
         }
         assert!(!src.join(backup).exists());
+
+        // Simulate a crash after publication. Even with a matching receipt,
+        // an unreadable MP4 must stop recovery before the sidecar is migrated.
+        let source = src.canonicalize().unwrap().join("retry.MOV");
+        let published = source.with_extension("mp4");
+        fs::copy(src.join("b.mp4"), &source).unwrap();
+        fs::write(source.with_added_extension("xmp"), "labels").unwrap();
+        let pairs = files::Directory::read(source.parent().unwrap())
+            .unwrap()
+            .group(&source, &published, true)
+            .unwrap();
+        for readable in [false, true] {
+            if readable {
+                fs::copy(&source, &published).unwrap();
+            } else {
+                fs::write(&published, "bad MP4").unwrap();
+            }
+            Receipt::save(&pairs, &published, &journal).unwrap();
+            let plan = Plan::inspect(
+                &src,
+                SaveMode::ReplaceInPlace,
+                &state,
+                None,
+                &stop,
+                |_, _| {},
+            )
+            .unwrap();
+            assert!(plan.recovery());
+            let report = plan.execute(&stop, |_| {}).unwrap();
+            assert_eq!(report.pending, !readable);
+            assert_eq!(source.exists(), !readable);
+            assert_eq!(pairs[1].dst.exists(), readable);
+        }
 
         // Remove the tail of a real AVI, retaining the video but truncating its index.
         // A short file must never qualify for the header discrepancy exception.

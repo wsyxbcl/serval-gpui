@@ -66,8 +66,9 @@ The current direction (see `Design/spec/decisions.md`):
 - Stage output beside its destination and publish without overwriting existing files. For exports
   that leave originals intact, avoid per-file disk flushes unless the workflow requires durability.
 - In-place replacement needs explicit consent. Verify the output, sidecars and backups before
-  removing originals. Keep originals when recovery is ambiguous. File size and modification time
-  alone cannot prove two files have identical contents.
+  removing originals. Track large media by size and modification time without full-file
+  hashing. Probe the published MP4 again on recovery. These checks cannot detect every
+  same-size edit with an unchanged timestamp. Keep originals when a check fails.
 - Count full reads, hashes, decodes and subprocess launches per file. Justify each extra pass by
   the failure it catches. Measure elapsed time, output size and quality on representative samples.
 - Copy compatible streams only when the operation permits it. Preserve redaction guarantees across
