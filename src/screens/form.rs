@@ -131,10 +131,10 @@ pub fn pick_folder<V: 'static>(
     .detach();
 }
 
-/// The output location field (run.md §5): the resolved root, "默认" or "自定义", "更改…", and "恢复默认" for a
-/// custom one. `root` is `None` until the input is chosen.
+/// The output location field (run.md §5): the resolved destination, "默认" or "自定义", "更改…", and "恢复默认" for a
+/// custom one. `destination` is `None` until an input or custom folder is chosen.
 pub fn output_field<V: 'static>(
-    root: Option<&Path>,
+    destination: Option<&Path>,
     custom: bool,
     cx: &mut Context<V>,
     on_change: impl Fn(&mut V, Option<PathBuf>, &mut Context<V>) + Clone + 'static,
@@ -145,9 +145,9 @@ pub fn output_field<V: 'static>(
         .child(
             crate::ui::field_row(cx)
                 .child(crate::ui::path_display(
-                    root.map(|p| p.to_string_lossy().to_string()),
+                    destination.map(|p| p.to_string_lossy().to_string()),
                     t("选择输入后确定", "Set after choosing the input"),
-                    root.map(|_| {
+                    destination.map(|_| {
                         if custom {
                             t("自定义", "custom")
                         } else {
@@ -177,8 +177,8 @@ pub fn output_field<V: 'static>(
                         )
                     } else {
                         t(
-                            "默认放在输入文件夹旁边。",
-                            "By default next to the input folder.",
+                            "根据输入路径自动确定输出文件夹。",
+                            "The default folder follows the input path.",
                         )
                     },
                     Tone::Quiet,

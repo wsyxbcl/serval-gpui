@@ -14,7 +14,7 @@
 
 ## 输出
 
-- `…_serval_output/serval_align/`：整理后的文件。
+- 默认写入 `…_serval_output/serval_align/`：整理后的文件。
 
 ## 注意
 

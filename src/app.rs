@@ -643,12 +643,16 @@ impl Waxbill {
         };
         run.form_command = form_command;
         run.args = args;
-        run.output_dir = plan
-            .args
-            .iter()
-            .position(|a| a == "-o")
-            .and_then(|i| plan.args.get(i + 1))
-            .map(PathBuf::from);
+        // XMP copy takes the destination as its second positional argument.
+        run.output_dir = if screen == ScreenId::XmpCopy {
+            plan.args.last()
+        } else {
+            plan.args
+                .windows(2)
+                .find(|pair| pair[0] == "-o")
+                .map(|pair| &pair[1])
+        }
+        .map(PathBuf::from);
         run.created_output = created_output;
         self.next_run_id += 1;
         let id = self.next_run_id;

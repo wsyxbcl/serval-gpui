@@ -227,10 +227,8 @@ impl ObserveForm {
         });
     }
 
-    fn output_root(&self, input: &Path) -> PathBuf {
-        self.custom_output
-            .clone()
-            .unwrap_or_else(|| output::default_root(input))
+    fn output_dir(&self, input: Option<&Path>) -> Option<PathBuf> {
+        output::destination(input, "observe", self.custom_output.as_deref())
     }
 
     pub fn plan(&self, cx: &App) -> Plan {
@@ -238,13 +236,8 @@ impl ObserveForm {
         let is_list =
             input.as_deref().is_some_and(csv_extension) && !matches!(self.found, Found::Counted(_));
         let mut args = vec!["observe".to_string()];
-        if let Some(input) = &input {
-            args.push("-o".into());
-            args.push(
-                output::command_dir(&self.output_root(input), "observe")
-                    .to_string_lossy()
-                    .into(),
-            );
+        if let Some(dir) = self.output_dir(input.as_deref()) {
+            args.extend(["-o".into(), dir.to_string_lossy().into()]);
         }
         if self.read_sidecars {
             args.push("-x".into());
@@ -304,15 +297,7 @@ impl ObserveForm {
             }
             _ => Ok(String::new()),
         };
-        let cwd = input
-            .as_ref()
-            .map(|input| self.output_root(input))
-            .and_then(|root| {
-                root.ancestors()
-                    .find(|dir| dir.is_dir())
-                    .map(Path::to_path_buf)
-            })
-            .unwrap_or_else(std::env::temp_dir);
+        let cwd = output::working_dir(input.as_deref(), self.custom_output.as_deref());
         Plan { args, cwd, ready }
     }
 
@@ -358,7 +343,7 @@ impl ObserveForm {
 impl Render for ObserveForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
-        let output_root = self.input_path(cx).map(|input| self.output_root(&input));
+        let output_dir = self.output_dir(self.input_path(cx).as_deref());
 
         let input_card =
             card(cx)
@@ -464,7 +449,7 @@ impl Render for ObserveForm {
 
         let output_card = card(cx)
             .child(output_field(
-                output_root.as_deref(),
+                output_dir.as_deref(),
                 self.custom_output.is_some(),
                 cx,
                 |this: &mut Self, path, cx| {

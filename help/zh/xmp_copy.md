@@ -8,7 +8,7 @@
 
 ## 输出
 
-- `…_serval_output/serval_xmp_copy/`：与原文件夹结构相同的 XMP 副本。
+- 默认写入 `…_serval_output/serval_xmp_copy/`：与原文件夹结构相同的 XMP 副本。
 
 ## 注意
 

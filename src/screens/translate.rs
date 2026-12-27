@@ -190,10 +190,8 @@ impl TranslateForm {
         ))
     }
 
-    fn output_root(&self, table: &Path) -> PathBuf {
-        self.custom_output
-            .clone()
-            .unwrap_or_else(|| output::default_root(table))
+    fn output_dir(&self, input: Option<&Path>) -> Option<PathBuf> {
+        output::destination(input, "translate", self.custom_output.as_deref())
     }
 
     pub fn plan(&self, cx: &App) -> Plan {
@@ -206,8 +204,7 @@ impl TranslateForm {
         if let (Some(from), Some(to)) = (&self.from, &self.to) {
             args.extend(["--from".into(), from.clone(), "--to".into(), to.clone()]);
         }
-        if let Some(table) = &table {
-            let dir = output::command_dir(&self.output_root(table), "translate");
+        if let (Some(table), Some(dir)) = (&table, self.output_dir(table.as_deref())) {
             args.extend([
                 "-o".into(),
                 dir.to_string_lossy().into(),
@@ -245,11 +242,7 @@ impl TranslateForm {
                 None => Err(t("选择列", "choose the columns").to_string()),
             },
         };
-        let cwd = table
-            .as_ref()
-            .map(|t| self.output_root(t))
-            .and_then(|root| root.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf))
-            .unwrap_or_else(std::env::temp_dir);
+        let cwd = output::working_dir(table.as_deref(), self.custom_output.as_deref());
         Plan { args, cwd, ready }
     }
 
@@ -438,7 +431,7 @@ impl Render for TranslateForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let table = Self::path(&self.table, cx);
-        let output_root = table.as_ref().map(|t| self.output_root(t));
+        let output_dir = self.output_dir(table.as_deref());
         let locked = self.locked;
         let path_row =
             |input: &Entity<InputState>, id: &'static str, which: usize, cx: &mut Context<Self>| {
@@ -548,7 +541,7 @@ impl Render for TranslateForm {
                 .children(self.coverage_notice(cx))
         });
         let output_card = card(cx).child(output_field(
-            output_root.as_deref(),
+            output_dir.as_deref(),
             self.custom_output.is_some(),
             cx,
             |this: &mut Self, path, cx| {

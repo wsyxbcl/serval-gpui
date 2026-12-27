@@ -171,10 +171,8 @@ impl CaptureForm {
         .detach();
     }
 
-    fn output_root(&self, csv: &Path) -> PathBuf {
-        self.custom_output
-            .clone()
-            .unwrap_or_else(|| output::default_root(csv))
+    fn output_dir(&self, input: Option<&Path>) -> Option<PathBuf> {
+        output::destination(input, "capture", self.custom_output.as_deref())
     }
 
     pub fn plan(&self, cx: &App) -> Plan {
@@ -209,13 +207,10 @@ impl CaptureForm {
         if !self.exclude {
             args.push("--no-exclude".into());
         }
+        if let Some(dir) = self.output_dir(csv.as_deref()) {
+            args.extend(["-o".into(), dir.to_string_lossy().into()]);
+        }
         if let Some(csv) = &csv {
-            args.push("-o".into());
-            args.push(
-                output::command_dir(&self.output_root(csv), "capture")
-                    .to_string_lossy()
-                    .into(),
-            );
             args.push(csv.to_string_lossy().into());
         }
         let ready = match (&csv, &self.table) {
@@ -274,15 +269,7 @@ impl CaptureForm {
                 ),
             }),
         };
-        let cwd = csv
-            .as_ref()
-            .map(|csv| self.output_root(csv))
-            .and_then(|root| {
-                root.ancestors()
-                    .find(|dir| dir.is_dir())
-                    .map(Path::to_path_buf)
-            })
-            .unwrap_or_else(std::env::temp_dir);
+        let cwd = output::working_dir(csv.as_deref(), self.custom_output.as_deref());
         Plan { args, cwd, ready }
     }
 
@@ -533,7 +520,7 @@ impl Render for CaptureForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let csv = self.csv_path(cx);
-        let output_root = csv.as_ref().map(|csv| self.output_root(csv));
+        let output_dir = self.output_dir(csv.as_deref());
         let gap = self.gap_minutes(cx);
 
         let table_card = card(cx)
@@ -726,7 +713,7 @@ impl Render for CaptureForm {
             .child(by)
             .child(options);
         let output_card = card(cx).child(output_field(
-            output_root.as_deref(),
+            output_dir.as_deref(),
             self.custom_output.is_some(),
             cx,
             |this: &mut Self, path, cx| {

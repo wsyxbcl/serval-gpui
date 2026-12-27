@@ -351,10 +351,13 @@ impl ExtractForm {
         .detach();
     }
 
-    fn output_root(&self, csv: &Path) -> PathBuf {
-        self.custom_output
-            .clone()
-            .unwrap_or_else(|| output::default_root(csv))
+    fn output_dir(&self, input: Option<&Path>) -> Option<PathBuf> {
+        output::destination(input, "extract", self.custom_output.as_deref()).map(|mut dir| {
+            if self.custom_output.is_none() {
+                dir.push(self.run_folder());
+            }
+            dir
+        })
     }
 
     /// Serval's filter for the choice: a single species as `-f species`, a rating alone as `-f rating` (a range), anything
@@ -405,7 +408,7 @@ impl ExtractForm {
         }
     }
 
-    /// The folder this choice is copied into: dated and named after the choice, so running the same choice again
+    /// The default folder this choice is copied into: dated and named after the choice, so running the same choice again
     /// continues it (finished files are skipped) instead of starting a new copy.
     fn run_folder(&self) -> String {
         let mut name: Vec<String> = self.selected.iter().take(3).cloned().collect();
@@ -460,9 +463,7 @@ impl ExtractForm {
                 "species".into(),
             ]);
         }
-        if let Some(csv) = &csv {
-            let dir =
-                output::command_dir(&self.output_root(csv), "extract").join(self.run_folder());
+        if let (Some(csv), Some(dir)) = (&csv, self.output_dir(csv.as_deref())) {
             args.extend([
                 "-o".into(),
                 dir.to_string_lossy().into(),
@@ -495,15 +496,7 @@ impl ExtractForm {
             }
             _ => Ok(self.match_line()),
         };
-        let cwd = csv
-            .as_ref()
-            .map(|csv| self.output_root(csv))
-            .and_then(|root| {
-                root.ancestors()
-                    .find(|dir| dir.is_dir())
-                    .map(Path::to_path_buf)
-            })
-            .unwrap_or_else(std::env::temp_dir);
+        let cwd = output::working_dir(csv.as_deref(), self.custom_output.as_deref());
         Plan { args, cwd, ready }
     }
 
@@ -812,7 +805,7 @@ impl ExtractForm {
         Some(row)
     }
 
-    fn render_keep(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_keep(&self, destination: Option<&Path>, cx: &mut Context<Self>) -> Option<Div> {
         let (sample, prefix) = self.matched.sample.clone().or_else(|| match &self.table {
             TableState::Read(table) => table.sample_path().map(|p| (p.to_string(), String::new())),
             _ => None,
@@ -917,7 +910,7 @@ impl ExtractForm {
                 components[top]
             ),
         };
-        let example = top.map(|top| {
+        let example = top.zip(destination).map(|(top, dir)| {
             let kept = components[top..last].join("/");
             let subdir = if self.unit == Unit::Media && self.species_folders {
                 self.selected
@@ -946,7 +939,9 @@ impl ExtractForm {
             .into_iter()
             .filter(|p| !p.is_empty())
             .collect();
-            format!("…/serval_extract/{}/{}", self.run_folder(), parts.join("/"))
+            let mut example = dir.to_path_buf();
+            example.extend(parts);
+            example.display().to_string()
         });
         Some(
             field(t("保留的文件夹", "Folders to keep"), cx)
@@ -969,7 +964,7 @@ impl Render for ExtractForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let csv = self.csv_path(cx);
-        let output_root = csv.as_ref().map(|csv| self.output_root(csv));
+        let output_dir = self.output_dir(csv.as_deref());
         let table_read = matches!(self.table, TableState::Read(_));
 
         let table_card = card(cx).child(accept_drop(
@@ -1080,7 +1075,7 @@ impl Render for ExtractForm {
         });
 
         let keep_card = table_read.then(|| {
-            card(cx).children(self.render_keep(cx)).child(
+            card(cx).children(self.render_keep(output_dir.as_deref(), cx)).child(
                 field(t("整理方式", "Organise"), cx)
                     .child(
                         h_flex()
@@ -1125,7 +1120,7 @@ impl Render for ExtractForm {
         });
 
         let output_card = card(cx).child(output_field(
-            output_root.as_deref(),
+            output_dir.as_deref(),
             self.custom_output.is_some(),
             cx,
             |this: &mut Self, path, cx| {
@@ -1284,6 +1279,17 @@ mod event_tests {
             assert!(plan.ready.is_ok());
             assert!(plan.args.windows(2).any(|a| a == ["--unit", "event"]));
             assert!(!plan.args.iter().any(|s| s == "--progress"));
+            let custom = Path::new("/exports/serval_extract");
+            form.custom_output = Some(custom.to_path_buf());
+            let selected = form.plan(cx);
+            assert!(
+                selected
+                    .args
+                    .windows(2)
+                    .any(|a| a == ["-o", "/exports/serval_extract"])
+            );
+            form.custom_output = None;
+            assert_eq!(form.plan(cx).args, plan.args);
             form.unit = Unit::EventIds;
             form.selected = ["1".to_string()].into();
             form.refresh(cx);

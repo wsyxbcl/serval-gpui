@@ -6,7 +6,7 @@
 
 默认勾选。读取已有的 XMP 和原始媒体，生成全目录的拍摄时间和 GPS 信息表，供 Caracal 检查时间。GPS 取自原始媒体。读取失败的文件在表中标为 `failed`。
 
-表格保存在输出位置的 `serval_init/xmp_init_….csv`。
+信息表默认保存在 `…_serval_output/serval_init/`。自选输出位置时，`xmp_init_….csv` 直接写入所选文件夹。
 
 ## 持续添加媒体
 

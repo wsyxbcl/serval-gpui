@@ -20,7 +20,7 @@
 
 ## 输出
 
-结果放在表格所在的 `…_serval_output/serval_capture/` 里：
+结果默认放在表格所在的 `…_serval_output/serval_capture/` 里：
 
 - `temporal-independence_….csv`：所有独立捕获记录。
 - `events_….csv`（生成事件编号时）：每条原始记录及它所属的独立捕获（`event_id`）。

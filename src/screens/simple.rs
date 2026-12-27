@@ -65,7 +65,7 @@ pub struct Spec {
     pub paths: &'static [PathSpec],
     pub choices: &'static [ChoiceSpec],
     pub flags: &'static [FlagSpec],
-    /// The folder name under the output root (`serval_<name>`), when the command writes there.
+    /// The default folder name under the output root (`serval_<name>`), when the command writes there.
     pub output: Option<&'static str>,
     /// The first path, which the default output location is derived from.
     pub output_from: Option<&'static str>,
@@ -243,14 +243,12 @@ impl SimpleForm {
         self.spec.output
     }
 
-    fn output_root(&self, cx: &App) -> Option<PathBuf> {
-        if self.output_name().is_some()
-            && let Some(custom) = &self.custom_output
-        {
-            return Some(custom.clone());
-        }
-        self.path(self.spec.output_from?, cx)
-            .map(|p| output::default_root(&p))
+    fn output_dir(&self, cx: &App) -> Option<PathBuf> {
+        output::destination(
+            self.path(self.spec.output_from?, cx).as_deref(),
+            self.output_name()?,
+            self.custom_output.as_deref(),
+        )
     }
 
     pub fn plan(&self, cx: &App) -> Plan {
@@ -270,10 +268,7 @@ impl SimpleForm {
                 .collect(),
             counts: &self.counts,
             supports_incremental_init: self.supports_incremental_init,
-            output_dir: self.output_name().and_then(|name| {
-                self.output_root(cx)
-                    .map(|root| output::command_dir(&root, name))
-            }),
+            output_dir: self.output_dir(cx),
         };
         let checked = self
             .spec
@@ -281,11 +276,17 @@ impl SimpleForm {
             .iter()
             .try_for_each(|p| values.check_path(p));
         let (args, ready) = (self.spec.build)(&values);
-        let cwd = self
-            .output_root(cx)
-            .or_else(|| self.spec.paths.first().and_then(|p| self.path(p.key, cx)))
-            .and_then(|p| p.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf))
-            .unwrap_or_else(std::env::temp_dir);
+        let cwd = if let Some(key) = self.spec.output_from {
+            let custom = self.output_name().and(self.custom_output.as_deref());
+            output::working_dir(self.path(key, cx).as_deref(), custom)
+        } else {
+            self.spec
+                .paths
+                .first()
+                .and_then(|p| self.path(p.key, cx))
+                .and_then(|p| p.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf))
+                .unwrap_or_else(std::env::temp_dir)
+        };
         Plan {
             args,
             cwd,
@@ -494,9 +495,9 @@ impl Render for SimpleForm {
             inputs = inputs.child(field(t("选项", "Options"), cx).child(flags));
         }
         let output_card = self.output_name().map(|_| {
-            let root = self.output_root(cx);
+            let dir = self.output_dir(cx);
             card(cx).child(output_field(
-                root.as_deref(),
+                dir.as_deref(),
                 self.custom_output.is_some(),
                 cx,
                 |this: &mut Self, path, cx| {

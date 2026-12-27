@@ -54,8 +54,8 @@ next run):
 - Warnings: the count in the banner title, the list (path, reason) below it, at most 200 rows with "另外 N 条".
 - When a run ends on the screen in view, the page scrolls to the top, where its results are; switching screens
   also starts each screen at its top. (2026-10-23)
-- 打开输出文件夹 above the files opens the folder the run wrote into (its `-o`, else the results' folder), with
-  everything in it, not only the tables listed. (2026-10-16)
+- 打开输出文件夹 opens the command destination or, when inferred, the folder containing the results.
+  Keep it available after a successful XMP export even when Serval only reports counts.
 - Files: one row per `output` event — name, size or row count, "预览" (CSV: a table view), "打开". A folder row
   opens the folder.
 - Extra notices that need an action get their own banner with that action, e.g. unresolved identified species:
@@ -75,12 +75,15 @@ The result area is kept until the next run of that screen starts, and is not res
   `/data/2024_spring` → `/data/2024_spring_serval_output/serval_observe/`; input CSV
   `/data/2024_spring_serval_output/serval_observe/tags.csv` → stays in `/data/2024_spring_serval_output/` (a CSV
   already inside a `*_serval_output` folder keeps that root).
-- The field shows the resolved path with "默认"; "更改…" sets a custom one, which is remembered per command.
-- For commands with an output folder, Waxbill passes `-o` and starts Serval with the output folder's parent as working directory, so nothing
-  is written next to the app (finding G1).
+- The output field shows the same destination as the command’s `-o` or XMP copy’s positional destination. With 默认, extract adds
+  a dated filter folder under `serval_extract`. 更改… selects the **final folder** for this form.
+  Write directly there without adding command or date folders. 恢复默认 restores the generated path.
+  Keep explicit source hierarchy, event and species grouping inside either destination.
+- Start Serval in the closest existing directory at or above the default root or custom folder.
+  This keeps run logs away from the application directory.
 - XMP 初始化 uses the standard options checkbox 生成完整信息表, checked by default. See
   [xmp-init](../boards/questions.html#xmp-init). Remember the choice with the other form options.
-  Checked, show the output card and pass `--info -o …/serval_init` for a whole-folder time and GPS report.
+  Checked, show the output card and pass `--info -o <destination>` for a whole-folder time and GPS report.
   Unchecked, hide the card, ignore any custom output location and pass neither flag. Only missing
   sidecars are created. The run summary still reports created, existing and failed counts.
 - Detect `--info` in `xmp init --help`. Older supported versions write the report unconditionally.

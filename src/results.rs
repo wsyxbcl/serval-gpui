@@ -136,11 +136,14 @@ pub fn warning_list(run: &Run, cx: &App) -> Option<Div> {
 
 /// One row per file or folder the run produced, with "打开".
 pub fn output_list(run: &Run, cx: &App) -> Option<Div> {
-    if run.outputs.is_empty() {
+    // XMP copy reports counts without emitting individual output events.
+    let folder = run.output_folder();
+    if run.outputs.is_empty()
+        && (folder.is_none() || run.outcome != Outcome::Finished || run.is_preview())
+    {
         return None;
     }
     let tokens = cx.tokens();
-    let folder = run.output_folder();
     Some(
         v_flex()
             .gap(tokens.px("space-1"))

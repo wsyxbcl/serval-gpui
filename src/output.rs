@@ -25,14 +25,45 @@ pub fn default_root(input: &Path) -> PathBuf {
     input.with_file_name(format!("{name}{OUTPUT_SUFFIX}"))
 }
 
-/// The folder a command writes into: `<root>/serval_<command>`.
+/// The default command folder: `<root>/serval_<command>`.
 pub fn command_dir(root: &Path, command: &str) -> PathBuf {
     root.join(format!("serval_{}", command.replace(' ', "_")))
+}
+
+/// The picker selects the final destination, including for commands that
+/// normally group their results in a per-run folder.
+pub fn destination(input: Option<&Path>, command: &str, custom: Option<&Path>) -> Option<PathBuf> {
+    custom
+        .map(Path::to_path_buf)
+        .or_else(|| input.map(|path| command_dir(&default_root(path), command)))
+}
+
+/// Keep logs in the same working directory even as the output preview changes.
+pub fn working_dir(input: Option<&Path>, custom: Option<&Path>) -> PathBuf {
+    custom
+        .map(Path::to_path_buf)
+        .or_else(|| input.map(default_root))
+        .and_then(|root| root.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf))
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_output_replaces_the_entire_default_destination() {
+        let table = Path::new("/data/spring_serval_output/serval_observe/tags.csv");
+        let custom = Path::new("/exports/serval_capture");
+        assert_eq!(
+            destination(Some(table), "capture", None).as_deref(),
+            Some(Path::new("/data/spring_serval_output/serval_capture"))
+        );
+        assert_eq!(
+            destination(Some(table), "capture", Some(custom)).as_deref(),
+            Some(custom)
+        );
+    }
 
     #[test]
     fn output_goes_next_to_the_input_and_stays_in_an_existing_root() {

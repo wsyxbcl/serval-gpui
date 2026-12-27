@@ -68,7 +68,7 @@ pub struct Run {
     /// The output folder this run (and the paused runs it continues) created, offered for deletion on cancel when
     /// the command only copies into it.
     pub created_output: Option<crate::run_dialogs::CreatedOutput>,
-    /// The folder the command writes into (its `-o`), for 打开输出文件夹.
+    /// The destination selected by the form, for 打开输出文件夹.
     pub output_dir: Option<PathBuf>,
     pub started: Instant,
     pub elapsed: Duration,
