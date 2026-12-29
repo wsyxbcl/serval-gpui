@@ -13,6 +13,11 @@ Rules:
 
 ## Agent Work
 
+- [x] Resolve relative Serval paths before switching to the job folder.
+- [x] Expose paired media and XMP alignment and report the selected resource count.
+- [x] Restore multi-rating selection in Browse and Extract and expose custom Serval filters.
+- [x] Keep redaction samples stable and choose previews from the current input.
+
 - [x] Prepare Waxbill 2.1.0-rc.7 for testing with Serval 0.8.3-rc.3.
   Finish pending in-place conversions with rc.6 before switching to the new recovery format.
 - [ ] Review conversion, redaction and Caracal writeback UX before the 2.1.0 release.

@@ -3,7 +3,7 @@ use crate::table::RedactionList;
 
 #[derive(Clone)]
 pub(super) enum Source {
-    Picked(Vec<PathBuf>),
+    Picked(Arc<[PathBuf]>),
     Reading(PathBuf),
     Invalid(PathBuf, String),
     List(PathBuf, Arc<RedactionList>),
@@ -40,17 +40,11 @@ impl Source {
 }
 
 impl Redaction {
-    fn reset_sample(&mut self, cx: &mut Context<Self>) {
-        self.sample = None;
-        self.jpeg_cache = None;
-        self.reset_result(cx);
-    }
-
-    fn set_picked(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn set_picked(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         self.list_task = None;
-        self.source = Source::Picked(paths);
+        self.source = Source::Picked(paths.into());
         self.gps_only = false;
-        self.reset_sample(cx);
+        self.select_sample(SampleChoice::Keep, cx);
     }
 
     pub fn set_list(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -58,7 +52,9 @@ impl Redaction {
             return;
         }
         self.source = Source::Reading(path.clone());
-        self.reset_sample(cx);
+        self.cancel_preview();
+        self.preview = None;
+        self.reset_result(cx);
         // Dropping the previous task prevents an older read replacing a newer choice.
         self.list_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
@@ -72,7 +68,7 @@ impl Redaction {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.source = result;
-                cx.notify();
+                view.select_sample(SampleChoice::Keep, cx);
             });
         }));
     }
@@ -232,7 +228,7 @@ impl Redaction {
             cx,
             cx.listener(|view, _, _, cx| {
                 view.gps_only = !view.gps_only;
-                view.reset_sample(cx);
+                view.select_sample(SampleChoice::Keep, cx);
             }),
         )
         .into_any_element()

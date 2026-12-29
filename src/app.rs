@@ -267,7 +267,7 @@ impl Waxbill {
                 app.screen = ScreenId::Redaction;
                 if let Some(sample) = launch.open {
                     app.redaction
-                        .update(cx, |view, cx| view.example(sample, window, cx));
+                        .update(cx, |view, cx| view.example(sample, cx));
                 }
             }
             Some(state @ ("volunteer-progress" | "extract-events")) => {

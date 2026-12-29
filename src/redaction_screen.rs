@@ -1,7 +1,9 @@
 //! Tools → Media redaction. A local job independent of the Serval binary.
 mod presets;
 mod region;
+mod sample;
 mod sources;
+use sample::SampleChoice;
 use sources::Source;
 
 use crate::i18n::{count, t};
@@ -88,7 +90,7 @@ impl Redaction {
             preset_name,
             presets: Presets::load(cx),
             _subscriptions: subscriptions,
-            source: Source::Picked(Vec::new()),
+            source: Source::Picked(Arc::default()),
             gps_only: false,
             list_task: None,
             destination: None,
@@ -107,7 +109,7 @@ impl Redaction {
         }
     }
 
-    pub fn example(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn example(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
@@ -115,8 +117,7 @@ impl Redaction {
             self.set_list(path, cx);
             return;
         }
-        self.sample = Some(path);
-        self.preview(false, None, window, cx);
+        self.set_picked(vec![path], cx);
     }
 
     fn apply_picture(&mut self, picture: Picture, window: &mut Window, cx: &mut Context<Self>) {
@@ -125,39 +126,30 @@ impl Redaction {
             input.set_value(percentages(picture), window, cx)
         });
         if self.sample.is_some() {
-            self.preview(false, None, window, cx);
+            self.preview(None, cx);
         } else {
             self.reset_result(cx);
         }
     }
-    fn reset_result(&mut self, cx: &mut Context<Self>) {
+    fn cancel_preview(&mut self) {
         if let Some(stop) = self.preview_stop.take() {
             stop.store(true, Ordering::Relaxed);
         }
         self.drag = None;
-        self.preview = None;
+    }
+
+    fn reset_result(&mut self, cx: &mut Context<Self>) {
         self.status = None;
         self.failures.clear();
         cx.notify();
     }
-    fn preview(
-        &mut self,
-        choose: bool,
-        draw: Option<Draw>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let sample = self.sample.clone().or_else(|| self.first_listed().cloned());
+    fn preview(&mut self, draw: Option<Draw>, cx: &mut Context<Self>) {
+        let Some(path) = self.sample.clone() else {
+            return;
+        };
         let moment = self.moment;
         let cached = self.jpeg_cache.clone();
-        let picked = (choose || sample.is_none()).then(|| {
-            cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: false,
-                prompt: None,
-            })
-        });
+        self.cancel_preview();
         let picture = self.picture;
         let metadata = self.metadata;
         let tools_dir = cx
@@ -167,127 +159,104 @@ impl Redaction {
         self.reset_result(cx);
         let stop = Arc::new(AtomicBool::new(false));
         self.preview_stop = Some(stop.clone());
-        cx.spawn_in(window, async move |this, cx| {
-            let path = match picked {
-                Some(picked) => picked
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten()
-                    .and_then(|paths| paths.into_iter().next()),
-                None => sample,
-            };
+        cx.spawn(async move |this, cx| {
             let worker_stop = stop.clone();
-            let result = if let Some(path) = path {
-                Some(
-                    cx.background_executor()
-                        .spawn(async move {
-                            let path = path.canonicalize()?;
-                            let picture = if draw.is_some() {
-                                Picture::Unchanged
-                            } else {
-                                picture
-                            };
-                            if video::is_video(&path) {
-                                let tools = video::Tools::find(tools_dir.as_deref())?;
-                                let bytes = video::process(
-                                    &tools,
-                                    &path,
-                                    video::Output::Preview(moment),
-                                    picture,
-                                    metadata,
-                                    &worker_stop,
-                                )?;
-                                if bytes.is_empty() {
-                                    return Err(std::io::Error::other("No preview frame decoded"));
-                                }
-                                let thumb = image::load_from_memory(&bytes)
-                                    .map_err(std::io::Error::other)?;
-                                return Ok(Preview {
-                                    jpeg: None,
-                                    path,
-                                    aspect: thumb.width() as f32 / thumb.height() as f32,
-                                    image: Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)),
-                                    draw,
-                                });
-                            }
-                            let stat = path.metadata()?;
-                            let stamp = stat.modified()?;
-                            let base = match cached {
-                                Some((ref p, time, len, ref image))
-                                    if p == &path && time == stamp && len == stat.len() =>
-                                {
-                                    image.clone()
-                                }
-                                _ => {
-                                    use image::ImageDecoder as _;
-                                    let mut decoder = image::codecs::jpeg::JpegDecoder::new(
-                                        std::io::BufReader::new(std::fs::File::open(&path)?),
-                                    )
-                                    .map_err(std::io::Error::other)?;
-                                    let orientation =
-                                        decoder.orientation().map_err(std::io::Error::other)?;
-                                    let mut frame = image::DynamicImage::from_decoder(decoder)
-                                        .map_err(std::io::Error::other)?;
-                                    frame.apply_orientation(orientation);
-                                    Arc::new(frame.thumbnail(960, 720))
-                                }
-                            };
-                            let image = image::DynamicImage::ImageRgb8(
-                                maze_serval_gpui::redaction::picture::edit(
-                                    (*base).clone(),
-                                    picture,
-                                )?,
-                            );
-                            let mut thumbnail = std::io::Cursor::new(Vec::new());
-                            image
-                                .write_to(&mut thumbnail, image::ImageFormat::Jpeg)
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let path = path.canonicalize()?;
+                    let picture = if draw.is_some() {
+                        Picture::Unchanged
+                    } else {
+                        picture
+                    };
+                    if video::is_video(&path) {
+                        let tools = video::Tools::find(tools_dir.as_deref())?;
+                        let bytes = video::process(
+                            &tools,
+                            &path,
+                            video::Output::Preview(moment),
+                            picture,
+                            metadata,
+                            &worker_stop,
+                        )?;
+                        if bytes.is_empty() {
+                            return Err(std::io::Error::other("No preview frame decoded"));
+                        }
+                        let thumb =
+                            image::load_from_memory(&bytes).map_err(std::io::Error::other)?;
+                        return Ok(Preview {
+                            jpeg: None,
+                            path,
+                            aspect: thumb.width() as f32 / thumb.height() as f32,
+                            image: Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)),
+                            draw,
+                        });
+                    }
+                    let stat = path.metadata()?;
+                    let stamp = stat.modified()?;
+                    let base = match cached {
+                        Some((ref p, time, len, ref image))
+                            if p == &path && time == stamp && len == stat.len() =>
+                        {
+                            image.clone()
+                        }
+                        _ => {
+                            use image::ImageDecoder as _;
+                            let mut decoder = image::codecs::jpeg::JpegDecoder::new(
+                                std::io::BufReader::new(std::fs::File::open(&path)?),
+                            )
+                            .map_err(std::io::Error::other)?;
+                            let orientation =
+                                decoder.orientation().map_err(std::io::Error::other)?;
+                            let mut frame = image::DynamicImage::from_decoder(decoder)
                                 .map_err(std::io::Error::other)?;
-                            Ok::<_, std::io::Error>(Preview {
-                                jpeg: Some((path.clone(), stamp, stat.len(), base)),
-                                path,
-                                aspect: image.width() as f32 / image.height() as f32,
-                                image: Arc::new(Image::from_bytes(
-                                    ImageFormat::Jpeg,
-                                    thumbnail.into_inner(),
-                                )),
-                                draw,
-                            })
-                        })
-                        .await,
-                )
-            } else {
-                None
-            };
+                            frame.apply_orientation(orientation);
+                            Arc::new(frame.thumbnail(960, 720))
+                        }
+                    };
+                    let image = image::DynamicImage::ImageRgb8(
+                        maze_serval_gpui::redaction::picture::edit((*base).clone(), picture)?,
+                    );
+                    let mut thumbnail = std::io::Cursor::new(Vec::new());
+                    image
+                        .write_to(&mut thumbnail, image::ImageFormat::Jpeg)
+                        .map_err(std::io::Error::other)?;
+                    Ok::<_, std::io::Error>(Preview {
+                        jpeg: Some((path.clone(), stamp, stat.len(), base)),
+                        path,
+                        aspect: image.width() as f32 / image.height() as f32,
+                        image: Arc::new(Image::from_bytes(
+                            ImageFormat::Jpeg,
+                            thumbnail.into_inner(),
+                        )),
+                        draw,
+                    })
+                })
+                .await;
             let _ = this.update(cx, |view, cx| {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
                 view.preview_stop = None;
                 match result {
-                    Some(Ok(mut preview)) => {
+                    Ok(mut preview) => {
                         view.jpeg_cache = preview.jpeg.take();
-                        view.sample = Some(preview.path.clone());
                         view.preview = Some(preview);
                         if matches!(view.status, Some((BarTone::Idle, _))) {
                             view.status = None;
                         }
                     }
-                    Some(Err(e)) => view.status = Some((BarTone::Danger, e.to_string())),
-                    None => (),
+                    Err(e) => {
+                        view.preview = None;
+                        view.status = Some((BarTone::Danger, e.to_string()));
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
     }
-    fn first_listed(&self) -> Option<&PathBuf> {
-        match &self.source {
-            Source::List(_, list) => list.selected(self.gps_only).first(),
-            _ => None,
-        }
-    }
-
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.stop.is_some() || self.source.paths(self.gps_only).is_empty() {
             return;
@@ -698,30 +667,31 @@ impl Render for Redaction {
         );
 
         // ── Right live preview canvas ───────────────────────────────────────────
-        let mut toolbar_left = h_flex().gap(tokens.px("space-2")).items_center();
-        if self.sample.is_none() && self.first_listed().is_some() {
-            toolbar_left = toolbar_left.child(
-                ui::outline_button("redact-first", t("预览首项", "Preview first"), busy, cx)
-                    .on_click(
-                        cx.listener(|view, _, window, cx| view.preview(false, None, window, cx)),
-                    ),
-            );
-        }
+        let mut toolbar_left = h_flex()
+            .gap(tokens.px("space-2"))
+            .items_center()
+            .flex_wrap();
         toolbar_left = toolbar_left.child(
             ui::outline_button(
                 "redact-preview",
                 if self.preview_stop.is_some() {
                     t("正在生成预览…", "Preparing preview…")
                 } else if self.sample.is_some() {
-                    t("更换样片…", "Change sample…")
+                    t("指定样片…", "Choose sample…")
                 } else {
                     t("选择样片预览…", "Preview a sample…")
                 },
-                self.stop.is_some() || matches!(self.source, Source::Reading(_)),
+                busy || self.source.notice(self.gps_only).is_some(),
                 cx,
             )
-            .on_click(cx.listener(|view, _, window, cx| view.preview(true, None, window, cx))),
+            .on_click(cx.listener(|view, _, window, cx| view.choose_sample(window, cx))),
         );
+        if !self.source.paths(self.gps_only).is_empty() {
+            toolbar_left = toolbar_left.child(
+                ui::outline_button("next-sample", t("下一份", "Next sample"), busy, cx)
+                    .on_click(cx.listener(|v, _, _, cx| v.select_sample(SampleChoice::Next, cx))),
+            );
+        }
         if self.sample.is_some() {
             toolbar_left = toolbar_left.child(
                 ui::outline_button(
@@ -730,7 +700,7 @@ impl Render for Redaction {
                     busy,
                     cx,
                 )
-                .on_click(cx.listener(|v, _, win, cx| v.preview(false, None, win, cx))),
+                .on_click(cx.listener(|v, _, _, cx| v.preview(None, cx))),
             );
         }
 
@@ -749,16 +719,16 @@ impl Render for Redaction {
                 t("裁底", "Crop bottom"),
             ],
             draw_selected,
-            busy,
+            busy || self.sample.is_none(),
             cx,
-            move |idx, window, cx| {
+            move |idx, _, cx| {
                 let mode = match idx {
                     0 => Draw::Mask,
                     1 => Draw::Top,
                     _ => Draw::Bottom,
                 };
                 draw_entity.update(cx, |view, cx| {
-                    view.preview(false, Some(mode), window, cx);
+                    view.preview(Some(mode), cx);
                 });
             },
         );
@@ -781,9 +751,9 @@ impl Render for Redaction {
                 "redact-video-moment",
                 &[t("首帧", "Start"), t("中段", "Middle"), t("末段", "End")],
                 moment_idx,
-                self.stop.is_some(),
+                busy,
                 cx,
-                move |idx, window, cx| {
+                move |idx, _, cx| {
                     let moment = match idx {
                         0 => video::Moment::Start,
                         1 => video::Moment::Middle,
@@ -791,7 +761,7 @@ impl Render for Redaction {
                     };
                     moment_entity.update(cx, |v, cx| {
                         v.moment = moment;
-                        v.preview(false, None, window, cx);
+                        v.preview(None, cx);
                     });
                 },
             ));
@@ -937,8 +907,8 @@ impl Render for Redaction {
                         .text_size(tokens.px("text-sm"))
                         .text_color(cx.theme().muted_foreground)
                         .child(t(
-                            "在上方选择一张样片照片或视频，即可预览当前规则，或直接在画面上框选遮挡与裁切边界。",
-                            "Choose a sample photo or video above to preview the current rule, or draw a mask or crop boundary directly.",
+                            "选择待处理媒体后自动预览，也可指定一张照片或一段视频作为样片。",
+                            "Choose source media for an automatic preview, or select a sample photo or video.",
                         )),
                 )
         };
@@ -946,8 +916,19 @@ impl Render for Redaction {
         let sample_caption = self
             .preview
             .as_ref()
-            .map(|p| p.path.display().to_string())
-            .or_else(|| self.sample.as_ref().map(|p| p.display().to_string()))
+            .map(|p| {
+                p.path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .or_else(|| {
+                self.sample
+                    .as_ref()
+                    .filter(|_| self.preview_stop.is_none())
+                    .map(|p| p.display().to_string())
+            })
             .unwrap_or_else(|| t("未加载样片", "No sample loaded").into());
 
         let draw_hint = active_draw.map(|draw| match draw {
@@ -1102,7 +1083,11 @@ impl Render for Redaction {
                 Settings::update(cx, |settings| {
                     settings.set_value("redaction.tools", path.to_string_lossy())
                 });
-                view.reset_result(cx);
+                if view.sample.as_deref().is_some_and(video::is_video) {
+                    view.preview(None, cx);
+                } else {
+                    view.reset_result(cx);
+                }
             })
         });
 
