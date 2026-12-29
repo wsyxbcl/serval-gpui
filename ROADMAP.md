@@ -13,6 +13,8 @@ Rules:
 
 ## Agent Work
 
+- [x] Keep extraction previews responsive on large tables and support unfiltered media and whole events.
+
 - [x] Resolve relative Serval paths before switching to the job folder.
 - [x] Expose paired media and XMP alignment and report the selected resource count.
 - [x] Restore multi-rating selection in Browse and Extract and expose custom Serval filters.

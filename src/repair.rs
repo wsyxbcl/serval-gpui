@@ -149,6 +149,9 @@ fn read(path: &Path, times: bool) -> Result<(Vec<csv::StringRecord>, Check), Str
         .filter(|(_, name)| times && TIME_COLUMNS.contains(&name.trim()))
         .map(|(i, _)| i)
         .collect();
+    if time_columns.is_empty() {
+        return Ok((rows, check));
+    }
     for row in rows.iter_mut().skip(1) {
         let mut cells: Vec<String> = row.iter().map(str::to_string).collect();
         let mut changed = false;

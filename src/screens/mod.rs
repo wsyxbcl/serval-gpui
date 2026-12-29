@@ -240,7 +240,7 @@ impl Form {
             }),
             Form::Observe(form) => lock!(form),
             Form::Capture(form) => lock!(form),
-            Form::Extract(form) => lock!(form),
+            Form::Extract(form) => form.update(cx, |form, cx| form.set_locked(locked, cx)),
             Form::Simple(form) => lock!(form),
             Form::Translate(form) => lock!(form),
             Form::Update(form) => lock!(form),

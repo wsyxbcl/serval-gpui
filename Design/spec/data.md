@@ -47,7 +47,13 @@ rows are not built yet.
   ranges so decimal spellings such as `3.0` match. Browse passes its exact selections through.
   Advanced mode sends one expression to Serval as `-f advanced -v <expression>`. Hide the
   ordinary filters and local match estimates while Serval owns expression evaluation.
-  Event tables also offer whole events by species or ID, independent of media filters.
+  An explicit Extract all checkbox sends `-f path -v ALL_VALUES` for media, including untagged
+  files. In either whole-event mode it sends `--unit event -f event -v ALL_VALUES` for all
+  numbered events. Hide ordinary filters while checked. Never infer this choice from empty
+  filters or carry it to a new table. Failed reads remain excluded.
+  Compute dates and deployment counts once when loading the table. Compute matches in the
+  background. Allow running once counts are ready and cancel obsolete size estimates.
+  Long lists only render visible rows.
 - **Capture** lists deployments and their row counts from deploymentID or the selected directory level.
   Skipped rows and repeated folder names are called out before running (questions.md §2).
 - **Translate**: from/to are chosen from the taglist's header; before the run, the species in the table that the

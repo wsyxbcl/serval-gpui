@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// Tags Serval leaves out of capture analysis unless `--no-exclude` is given.
 pub const DEFAULT_EXCLUDED: &[&str] = &["Blank", "Useless data", "Unidentified", "Unknown", "Blur"];
 
-/// One record: where it is (a path, or a Camtrap DP deploymentID), when, and what.
+/// One record: where it is (media or sidecar path), when, and what.
 #[derive(Clone, Debug)]
 pub struct Record {
     pub path: String,
@@ -23,9 +23,11 @@ pub struct Record {
 #[derive(Clone, Debug, Default)]
 pub struct TagTable {
     pub records: Vec<Record>,
-    /// A Camtrap DP observations.csv: the deployment is the `deploymentID` column, no path level is needed.
-    pub camtrap_dp: bool,
     pub has_events: bool,
+    pub level: Option<usize>,
+    pub deployments: usize,
+    pub dates: Option<(i64, i64)>,
+    pub species: HashSet<String>,
 }
 
 fn header_index(headers: &csv::StringRecord, name: &str) -> Option<usize> {
@@ -138,26 +140,14 @@ impl TagTable {
             .map_err(read_error)?;
         let headers = reader.headers().map_err(read_error)?;
         let column = |name: &str| header_index(headers, name);
-        let camtrap_dp = column("eventStart").is_some() && column("deploymentID").is_some();
         let read_status = column("read_status");
         let event_id = column("event_id");
         let rating = column("rating");
-        let (path, time, species, individual) = if camtrap_dp {
-            (
-                column("deploymentID"),
-                column("eventStart"),
-                column("scientificName"),
-                column("individualID"),
-            )
-        } else {
-            (
-                column("path"),
-                column("datetime").or_else(|| column("datetime_original")),
-                column("species"),
-                column("individual"),
-            )
-        };
-        let Some(path) = path else {
+        // Extraction needs a file path. A Camtrap DP deploymentID cannot locate a file.
+        let time = column("datetime").or_else(|| column("datetime_original"));
+        let species = column("species");
+        let individual = column("individual");
+        let Some(path) = column("path") else {
             return Err("no path column".to_string());
         };
         let mut records = Vec::new();
@@ -177,34 +167,50 @@ impl TagTable {
                 rating: cell(rating),
             });
         }
-        Ok(TagTable {
+        Ok(Self::new(records, event_id.is_some()))
+    }
+
+    // Compute table-wide facts once on the CSV worker, never while drawing a frame.
+    pub fn new(records: Vec<Record>, has_events: bool) -> Self {
+        // Files in the same folder contribute identical level names. Split one path per folder.
+        let mut parents = HashSet::new();
+        let sample: Vec<_> = records
+            .iter()
+            .filter(|r| parents.insert(r.path.rsplit_once(['/', '\\']).map(|(parent, _)| parent)))
+            .collect();
+        let level = detect_level(sample.iter().map(|r| r.path.as_str()));
+        let deployments = level.map_or(0, |level| {
+            sample
+                .iter()
+                .filter_map(|r| r.path.split(['/', '\\']).nth(level))
+                .collect::<HashSet<_>>()
+                .len()
+        });
+        let times = records.iter().filter_map(|r| r.time);
+        let dates = times.clone().min().zip(times.max());
+        let mut names = HashSet::new();
+        for row in &records {
+            if !row.species.is_empty() && !names.contains(&row.species) {
+                names.insert(row.species.clone());
+            }
+        }
+        Self {
             records,
-            camtrap_dp,
-            has_events: !camtrap_dp && event_id.is_some(),
-        })
+            has_events,
+            level,
+            dates,
+            species: names,
+            deployments,
+        }
     }
 
     pub fn sample_path(&self) -> Option<&str> {
         self.records.first().map(|r| r.path.as_str())
     }
 
-    /// The deployment of a record at `level` (a Camtrap DP deploymentID as it is).
-    pub fn deployment<'a>(&self, record: &'a Record, level: Option<usize>) -> Option<&'a str> {
-        if self.camtrap_dp {
-            return Some(record.path.as_str());
-        }
-        let level = level?;
-        let components: Vec<&str> = record.path.split(['/', '\\']).collect();
-        // The last component is the file, never a level.
-        (level < components.len().saturating_sub(1)).then(|| components[level])
-    }
-
-    pub fn deployment_count(&self, level: Option<usize>) -> usize {
-        self.records
-            .iter()
-            .filter_map(|r| self.deployment(r, level))
-            .collect::<HashSet<_>>()
-            .len()
+    pub fn deployment<'a>(&self, record: &'a Record) -> Option<&'a str> {
+        let (parent, _) = record.path.rsplit_once(['/', '\\'])?;
+        parent.split(['/', '\\']).nth(self.level?)
     }
 }
 
