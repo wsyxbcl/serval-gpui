@@ -9,6 +9,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// The time columns Serval reads as `yyyy-MM-dd HH:mm:ss`.
@@ -43,10 +44,10 @@ impl Check {
 }
 
 /// The table as text, and how it was stored.
-fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
+fn decode(bytes: &[u8]) -> Result<(Cow<'_, str>, Encoding), String> {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        return String::from_utf8(rest.to_vec())
-            .map(|text| (text, Encoding::Utf8))
+        return std::str::from_utf8(rest)
+            .map(|text| (Cow::Borrowed(text), Encoding::Utf8))
             .map_err(|_| {
                 t(
                     "表格以 UTF-8 开头，但内容不是 UTF-8",
@@ -62,16 +63,16 @@ fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
         if let Some(rest) = bytes.strip_prefix(bom) {
             return encoding
                 .decode_without_bom_handling_and_without_replacement(rest)
-                .map(|text| (text.into_owned(), Encoding::Utf16))
+                .map(|text| (text, Encoding::Utf16))
                 .ok_or_else(|| t("无法识别表格的编码", "cannot tell the table's encoding").into());
         }
     }
     if let Ok(text) = std::str::from_utf8(bytes) {
-        return Ok((text.to_string(), Encoding::Utf8));
+        return Ok((Cow::Borrowed(text), Encoding::Utf8));
     }
     encoding_rs::GB18030
         .decode_without_bom_handling_and_without_replacement(bytes)
-        .map(|text| (text.into_owned(), Encoding::Gbk))
+        .map(|text| (text, Encoding::Gbk))
         .ok_or_else(|| t("无法识别表格的编码", "cannot tell the table's encoding").into())
 }
 
@@ -122,24 +123,16 @@ fn read(path: &Path, times: bool) -> Result<(Vec<csv::StringRecord>, Check), Str
     let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
     let (text, encoding) = decode(&bytes)?;
     let text = text.trim_start_matches('\u{feff}');
-    let first_line = text.lines().next().unwrap_or("");
-    let tabs = first_line.contains('\t') && !first_line.contains(',');
+    let mut check = format_check(text, encoding);
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
-        .delimiter(if tabs { b'\t' } else { b',' })
+        .delimiter(if check.tabs { b'\t' } else { b',' })
         .from_reader(text.as_bytes());
     let mut rows: Vec<csv::StringRecord> = reader
         .records()
         .collect::<Result<_, _>>()
         .map_err(|err| err.to_string())?;
-    let mut check = Check {
-        encoding,
-        tabs,
-        times: 0,
-        missing_seconds: 0,
-        unknown_times: 0,
-    };
     let Some(header) = rows.first().cloned() else {
         return Ok((rows, check));
     };
@@ -202,9 +195,26 @@ pub fn column(path: &Path, name: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+fn format_check(text: &str, encoding: Encoding) -> Check {
+    let header = text.lines().next().unwrap_or_default();
+    Check {
+        encoding,
+        tabs: header.contains('\t') && !header.contains(','),
+        times: 0,
+        missing_seconds: 0,
+        unknown_times: 0,
+    }
+}
+
 /// What a repaired copy would change; `times` also checks the time columns as `xmp write` reads them.
 pub fn check(path: &Path, times: bool) -> Result<Check, String> {
-    read(path, times).map(|(_, check)| check)
+    if times {
+        return read(path, true).map(|(_, check)| check);
+    }
+    // Validate the entire byte stream, but do not allocate a record per row for a format hint.
+    let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
+    let (text, encoding) = decode(&bytes)?;
+    Ok(format_check(&text, encoding))
 }
 
 /// Write the repaired copy as UTF-8 with a BOM (Serval reads it, Excel opens it correctly) and return its path.
@@ -305,10 +315,9 @@ impl TableCheck {
         self.state = State::Nothing;
         cx.notify();
         let path = PathBuf::from(self.value.trim());
-        if !path.is_file()
-            || !path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
         {
             return;
         }
@@ -316,13 +325,14 @@ impl TableCheck {
         cx.spawn(async move |this, cx| {
             let checked = cx
                 .background_executor()
-                .spawn(async move { check(&path, times) })
+                .spawn(async move { path.is_file().then(|| check(&path, times)) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation == generation {
                     this.state = match checked {
-                        Ok(check) => State::Checked(check),
-                        Err(err) => State::Failed(err),
+                        Some(Ok(check)) => State::Checked(check),
+                        Some(Err(err)) => State::Failed(err),
+                        None => State::Nothing,
                     };
                     cx.notify();
                 }
