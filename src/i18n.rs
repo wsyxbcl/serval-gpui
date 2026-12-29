@@ -305,8 +305,16 @@ mod tests {
             4,
             "expected all 4 injected issues to be caught, got: {violations:?}"
         );
-        assert!(violations.iter().any(|v| v.contains("t() English \"English残留\"")));
-        assert!(violations.iter().any(|v| v.contains("Language::English arm \"English残留\"")));
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("t() English \"English残留\""))
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("Language::English arm \"English残留\""))
+        );
         assert!(violations.iter().any(|v| v.contains("hello，world")));
         assert!(violations.iter().any(|v| v.contains("empty English text")));
     }
@@ -323,7 +331,11 @@ mod tests {
 
         for path in &files {
             let raw = fs::read_to_string(path).expect("read source file");
-            let rel = path.strip_prefix(&src_dir).unwrap_or(path).display().to_string();
+            let rel = path
+                .strip_prefix(&src_dir)
+                .unwrap_or(path)
+                .display()
+                .to_string();
             let (t_count, arms, file_violations) = scan_source(&rel, &raw);
             total_t += t_count;
             total_arms += arms;
