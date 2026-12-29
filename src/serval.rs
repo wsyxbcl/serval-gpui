@@ -65,6 +65,10 @@ fn next_to_waxbill() -> Option<PathBuf> {
 }
 
 pub fn check(program: PathBuf) -> ServalStatus {
+    // Jobs change their working directory. Run the same executable we probed at launch.
+    let Ok(program) = std::path::absolute(program) else {
+        return ServalStatus::Missing;
+    };
     let version = crate::runner::background_command(&program)
         .arg("--version")
         .output()

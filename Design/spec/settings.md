@@ -19,6 +19,7 @@ Now (W08 revised 2026-10-13):
   into use.
 - With none of these, the card "选择 Serval 程序" appears in the content area, and Run is disabled with
   "需要 Serval".
+- Resolve relative executable paths against the launch directory before probing. Reuse the absolute path for every job, including jobs with a separate working directory.
 - Waxbill checks the chosen program with `serval --version` and remembers it. An unsupported version shows a red
   banner with the required version and "选择其他程序…" ("请向项目组获取新版本").
 - Waxbill does not download or update Serval and does not contact GitHub: users often cannot reach it.
