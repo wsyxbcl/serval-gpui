@@ -34,7 +34,10 @@ The table is the working document; the XMP files are updated deliberately, with 
      rows (every row of each chosen file, in table order, the header as read, UTF-8 with a BOM) are saved next to
      the table as `<table>_<date>_<species>.csv` (`_2`, … rather than overwrite; next to the table so relative
      paths still lead to the media, and the media's folder need not be writable) and that table is opened, so a large
-     table loads only what the user wants to look at. With nothing chosen, the whole table. A page cannot open
+     table loads only what the user wants to look at. With no filters, open the whole table. If active filters match no files, show zero and disable opening.
+     Load and summarise tables off the UI thread. Ignore unrecognised dates in the range, keep
+     every readable record. Share one cached selection between actions. Build subsets in the
+     background and ignore stale results after input changes, including progress subfolders. A page cannot open
      a file from its path; the path is a hint: Caracal finds the table inside a folder the user granted before,
      or names the file to pick. The fragment never leaves the browser; nothing is copied to the clipboard, and
      Caracal is not bundled. The user reviews, edits and exports tags.csv. (W19 would load both without

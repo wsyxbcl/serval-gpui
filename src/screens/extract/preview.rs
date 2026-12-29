@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) struct Choice {
     pub unit: Unit,
     pub all: bool,
+    pub species_folders: bool,
     pub selected: BTreeSet<String>,
     pub ratings: BTreeSet<u8>,
 }
@@ -36,6 +37,7 @@ impl Choice {
         let mut counts = HashMap::<&str, usize>::new();
         let mut events = HashSet::new();
         let mut seen = HashSet::new();
+        let mut folders = HashMap::new();
         let mut deployments = HashSet::new();
         let choosing = self.all || !self.selected.is_empty() || !self.ratings.is_empty();
         let matched = &mut preview.matched;
@@ -71,7 +73,23 @@ impl Choice {
                 continue;
             }
             matched.records += 1;
-            if seen.insert(("", record.path.as_str())) {
+            let folder = if self.species_folders {
+                // Several tags can map to the same sanitised Serval directory.
+                let name = file_name_part(label);
+                let name = if name.is_empty() {
+                    "untagged_species".to_owned()
+                } else {
+                    name
+                };
+                if preview.files.is_empty() {
+                    matched.sample_folder = name.clone();
+                }
+                let next = folders.len() + 1;
+                *folders.entry(name).or_insert(next)
+            } else {
+                0
+            };
+            if seen.insert((folder, record.path.as_str())) {
                 preview.files.push(index);
                 if !self.all
                     && let Some(name) = table.deployment(record)
@@ -92,6 +110,7 @@ impl Choice {
         // A species can select a whole event. Include its other rows, even earlier ones.
         if !events.is_empty() {
             matched.events = events.len();
+            let mut seen = HashSet::new();
             for (index, record) in table.records.iter().enumerate() {
                 if stop.load(Ordering::Relaxed) {
                     return None;
@@ -141,13 +160,18 @@ impl Choice {
     }
 }
 
-pub(super) fn size_of(table: &TagTable, files: &[usize], stop: &AtomicBool) -> Option<u64> {
+pub(super) fn size_of(
+    table: &TagTable,
+    base: &Path,
+    files: &[usize],
+    stop: &AtomicBool,
+) -> Option<u64> {
     let mut bytes = 0;
     for &i in files {
         if stop.load(Ordering::Relaxed) {
             return None;
         }
-        let path = Path::new(&table.records[i].path);
+        let path = base.join(&table.records[i].path);
         let is_xmp = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("xmp"));

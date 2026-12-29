@@ -48,6 +48,7 @@ struct Matched {
     deployments: usize,
     /// A matching file, its tags joined as `--rename` names it ("雪豹__SL01__").
     sample: Option<(String, String)>,
+    sample_folder: String,
 }
 
 pub struct ExtractForm {
@@ -75,7 +76,6 @@ pub struct ExtractForm {
     species_folders: bool,
     rename: bool,
     custom_output: Option<PathBuf>,
-    default_cwd: PathBuf,
     matched: Matched,
     bytes: Option<u64>,
     generation: usize,
@@ -99,9 +99,9 @@ impl ExtractForm {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&csv, window, |this, _, event: &InputEvent, _, cx| {
+            cx.subscribe_in(&csv, window, |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.csv_changed(cx);
+                    this.csv_changed(window, cx);
                 }
             }),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
@@ -136,7 +136,6 @@ impl ExtractForm {
             species_folders: false,
             rename: false,
             custom_output: None,
-            default_cwd: std::env::temp_dir(),
             matched: Matched::default(),
             bytes: None,
             generation: 0,
@@ -148,16 +147,20 @@ impl ExtractForm {
     fn csv_path(&self, cx: &App) -> Option<PathBuf> {
         let value = self.csv.read(cx).value();
         let value = value.trim();
-        (!value.is_empty()).then(|| PathBuf::from(value))
+        (!value.is_empty())
+            .then(|| std::path::absolute(value).ok())
+            .flatten()
     }
 
     pub fn set_csv(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.csv
             .update(cx, |input, cx| input.set_value(path, window, cx));
-        self.csv_changed(cx);
+        self.csv_changed(window, cx);
     }
 
-    fn csv_changed(&mut self, cx: &mut Context<Self>) {
+    fn csv_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self.generation += 1;
         self.cancel.store(true, Ordering::Relaxed);
         self.all = false;
@@ -170,18 +173,12 @@ impl ExtractForm {
         self.table = TableState::Reading;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (read, cwd) = cx
+            let read = cx
                 .background_executor()
-                .spawn(async move {
-                    (
-                        TagTable::read(&path),
-                        output::working_dir(Some(&path), None),
-                    )
-                })
+                .spawn(async move { TagTable::read(&path) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation == generation {
-                    this.default_cwd = cwd;
                     this.table_read(read, cx);
                 }
             });
@@ -234,7 +231,12 @@ impl ExtractForm {
             return;
         }
         let table = table.clone();
+        let base = self
+            .csv_path(cx)
+            .and_then(|p| p.parent().map(Path::to_owned))
+            .unwrap_or_default();
         let choice = Choice {
+            species_folders: self.species_folders,
             unit: self.unit,
             all: self.all,
             selected: self.selected.clone(),
@@ -281,7 +283,7 @@ impl ExtractForm {
             let worker_stop = stop.clone();
             let bytes = cx
                 .background_executor()
-                .spawn(async move { size_of(&table, &files, &worker_stop) })
+                .spawn(async move { size_of(&table, &base, &files, &worker_stop) })
                 .await;
             if !stop.load(Ordering::Relaxed) {
                 let _ = this.update(cx, |this, cx| {
@@ -398,7 +400,10 @@ impl ExtractForm {
         } else if self.all {
             name = "all".into();
         } else if !self.ratings.is_empty() {
-            name.push_str("_rating");
+            if !name.is_empty() {
+                name.push('_');
+            }
+            name.push_str("rating");
             name.extend(self.ratings.iter().map(u8::to_string));
         }
         let today = std::time::SystemTime::now()
@@ -483,11 +488,12 @@ impl ExtractForm {
             .into()),
             _ => Ok(self.match_line()),
         };
-        let cwd = self
-            .custom_output
-            .as_ref()
-            .unwrap_or(&self.default_cwd)
-            .clone();
+        // Serval interprets relative media paths from its working directory.
+        let cwd = csv
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_owned)
+            .unwrap_or_else(std::env::temp_dir);
         Plan { args, cwd, ready }
     }
 
@@ -645,7 +651,7 @@ impl ExtractForm {
     fn label_row(&self, i: usize, cx: &mut Context<Self>) -> Div {
         let tokens = cx.tokens().clone();
         let index = |i| self.search_hits.as_ref().map_or(i, |hits| hits[i]);
-        let max = self.species[index(0)].1.max(self.untagged).max(1);
+        let max = self.species[index(0)].1.max(1);
         let (name, n) = &self.species[index(i)];
         let bar = |n: usize, cx: &App| {
             div()
@@ -935,11 +941,7 @@ impl ExtractForm {
         let example = top.zip(destination).map(|(top, dir)| {
             let kept = components[top..last].join("/");
             let subdir = if self.unit == Unit::Media && self.species_folders {
-                self.selected
-                    .first()
-                    .filter(|_| !self.all)
-                    .cloned()
-                    .unwrap_or_else(|| "species".into())
+                self.matched.sample_folder.clone()
             } else {
                 String::new()
             };
@@ -1019,7 +1021,7 @@ impl Render for ExtractForm {
 
         let choose_card = table_read.then(|| {
             let this = cx.entity().downgrade();
-            let rating = rating_picker("extract-rating", &self.ratings, cx, move |ratings, cx| {
+            let rating = rating_picker("extract-rating", &self.ratings, self.locked, cx, move |ratings, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.ratings = ratings;
                     this.refresh(cx);
@@ -1035,11 +1037,12 @@ impl Render for ExtractForm {
                 Unit::EventIds => 3,
             };
             let this = cx.entity().downgrade();
-            let mode = segmented("extract-unit", &modes, active, cx, move |index, _, cx| {
+            let mode = segmented("extract-unit", &modes, active, cx, move |index, window, cx| {
                 if index == active { return; }
                 let _ = this.update(cx, |this, cx| {
                     let next = [Unit::Media, Unit::Media, Unit::SpeciesEvents, Unit::EventIds][index];
                     if this.unit != next {
+                        this.search.update(cx, |input, cx| input.set_value("", window, cx));
                         if this.unit == Unit::Media {
                             this.media_keep_dirs = this.keep_dirs;
                             this.keep_dirs = Some(0);
@@ -1109,11 +1112,11 @@ impl Render for ExtractForm {
                                     "species-folders",
                                     t("按物种分子文件夹", "A folder per species"),
                                     self.species_folders,
-                                    false,
+                                    self.locked,
                                     cx,
                                     cx.listener(|this, _, _, cx| {
                                         this.species_folders = !this.species_folders;
-                                        cx.notify();
+                                        this.refresh(cx);
                                     }),
                                 ))
                             })
@@ -1121,7 +1124,7 @@ impl Render for ExtractForm {
                                 "rename",
                                 t("文件名加上标签", "Add the tags to file names"),
                                 self.rename,
-                                false,
+                                self.locked,
                                 cx,
                                 cx.listener(|this, _, _, cx| {
                                     this.rename = !this.rename;
@@ -1177,6 +1180,7 @@ fn filter_value(value: &str) -> String {
 /// A tag as part of a file or folder name: no path separators or characters some file systems reject (as Serval).
 fn file_name_part(text: &str) -> String {
     text.chars()
+        .filter(|c| *c != '.')
         .map(|c| {
             if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
                 '_'
@@ -1303,6 +1307,7 @@ mod tests {
         let path = dir.path().join("tags.csv");
         std::fs::write(&path, "path,species,rating,event_id,read_status\na/a.jpg,Fox,3,1,succeeded\na/a.jpg,Pika,3,2,succeeded\nb/b.jpg,,,,succeeded\nb/bad.jpg,Fox,5,3,failed\n").unwrap();
         form.update_in(cx, |form, window, cx| {
+            form.custom_output = Some(dir.path().join("custom"));
             form.set_csv(path.display().to_string(), window, cx)
         });
         cx.run_until_parked();
@@ -1318,6 +1323,7 @@ mod tests {
         cx.run_until_parked();
         form.update_in(cx, |form, _, cx| {
             assert_eq!((form.matched.records, form.matched.files), (3, 2));
+            assert_eq!(form.plan(cx).cwd, dir.path());
             let plan = form.plan(cx);
             assert!(plan.ready.is_ok());
             assert!(
@@ -1325,6 +1331,13 @@ mod tests {
                     .windows(4)
                     .any(|a| a == ["-f", "path", "-v", "ALL_VALUES"])
             );
+            form.species_folders = true;
+            form.refresh(cx);
+        });
+        cx.run_until_parked();
+        form.update_in(cx, |form, _, cx| {
+            assert_eq!(form.matched.files, 3);
+            assert_eq!(form.matched.sample_folder, "Fox");
             form.unit = Unit::SpeciesEvents;
             form.supports_events = true;
             form.ratings.clear();
@@ -1374,6 +1387,7 @@ mod tests {
             );
             form.custom_output = None;
             assert_eq!(form.plan(cx).args, plan.args);
+            assert_eq!(selected.cwd, plan.cwd);
             form.unit = Unit::EventIds;
             form.selected = ["1".to_string()].into();
             form.refresh(cx);

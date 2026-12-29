@@ -53,7 +53,16 @@ rows are not built yet.
   filters or carry it to a new table. Failed reads remain excluded.
   Compute dates and deployment counts once when loading the table. Compute matches in the
   background. Allow running once counts are ready and cancel obsolete size estimates.
-  Long lists only render visible rows.
+  Long lists only render visible rows. Reset the search when switching tables or search domains.
+  Resolve relative input paths from the CSV folder for both sizing and execution. Changing the
+  output destination must not change which media are copied. Count one copy per path and
+  sanitised species folder when grouping by species. Include each copy in the size estimate.
+- Keep preview work and filesystem probes out of render and plan. Check CSV encoding and delimiters
+  without collecting all rows. Capture counts paths per parent with row weights. Cancel outdated
+  folder scans on input changes and before launching Serval.
+- For XMP Update, compute the preview once per table and field on a worker. Whole-table writes
+  require a successful Serval dry run for the current settings. Translate retains species counts
+  instead of the source rows. Do not enable Run while a preview is pending.
 - **Capture** lists deployments and their row counts from deploymentID or the selected directory level.
   Skipped rows and repeated folder names are called out before running (questions.md §2).
 - **Translate**: from/to are chosen from the taglist's header; before the run, the species in the table that the

@@ -18,9 +18,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use records::{Filters, Records};
+use records::{Filters, Records, Selection};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const LISTED: usize = 10;
 /// What the shell does for this screen.
@@ -51,11 +52,17 @@ enum Review {
 pub struct Browse {
     csv: Entity<InputState>,
     csv_check: Entity<TableCheck>,
-    table: Option<Result<Csv, String>>,
-    records: Records,
+    table: Option<Result<Arc<Csv>, String>>,
+    records: Arc<Records>,
+    dates: Option<(String, String)>,
+    species_count: usize,
+    selection: Arc<Selection>,
+    loading: Option<Task<()>>,
+    filtering: Option<Task<()>>,
+    saving: Option<Task<()>>,
+    linking: Option<Task<()>>,
     species: BTreeSet<String>,
     ratings: BTreeSet<u8>,
-    show_all: bool,
     review: Review,
     /// The chosen rows saved for Caracal, and how many files they are; or why they could not be saved.
     caracal: Option<Result<(PathBuf, usize), String>>,
@@ -77,10 +84,16 @@ impl Browse {
             csv_check: cx.new(|cx| TableCheck::new(&csv, cx)),
             csv,
             table: None,
-            records: Records { all: Vec::new() },
+            records: Arc::new(Records { all: Vec::new() }),
+            dates: None,
+            species_count: 0,
+            selection: Arc::default(),
+            loading: None,
+            filtering: None,
+            saving: None,
+            linking: None,
             species: BTreeSet::new(),
             ratings: BTreeSet::new(),
-            show_all: false,
             review: Review::None,
             caracal: None,
             _subscriptions: vec![subscription],
@@ -101,37 +114,104 @@ impl Browse {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        let path = self.csv_path(cx).filter(|p| p.is_file());
-        self.table = path.map(|p| Csv::read(&p));
-        self.records = match &self.table {
-            Some(Ok(csv)) => {
-                let column = csv.column("path");
-                let level = detect_level(csv.readable_rows().map(|(_, r)| csv.cell(r, column)));
-                Records::from_csv(csv, level)
-            }
-            _ => Records { all: Vec::new() },
+        // Dropping a previous task prevents late results from replacing the current view.
+        self.loading = None;
+        self.filtering = None;
+        self.table = None;
+        self.selection = Arc::default();
+        self.records = Arc::new(Records { all: Vec::new() });
+        self.reset_actions();
+        cx.notify();
+        let Some(path) = self.csv_path(cx) else {
+            return;
         };
-        let records = &self.records;
-        self.species
-            .retain(|s| records.all.iter().any(|r| r.species.contains(s)));
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let csv = Csv::read(&path)?;
+                    let column = csv.column("path");
+                    let mut parents = BTreeSet::new();
+                    let level = detect_level(
+                        csv.readable_rows()
+                            .map(|(_, r)| csv.cell(r, column))
+                            .filter(|p| parents.insert(p.rsplit_once(['/', '\\']).map(|(d, _)| d))),
+                    );
+                    let mut records = Records::from_csv(&csv, level);
+                    let dates = records.dates();
+                    let names = records
+                        .all
+                        .iter()
+                        .flat_map(|r| &r.species)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .cloned()
+                        .collect::<BTreeSet<_>>();
+                    if let Some(base) = path.parent() {
+                        for r in &mut records.all {
+                            if r.media.is_relative() {
+                                r.media = base.join(&r.media);
+                                r.sidecar = base.join(&r.sidecar);
+                            }
+                        }
+                    }
+                    Ok((csv, records, dates, names))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = None;
+                match result {
+                    Ok((csv, records, dates, names)) => {
+                        this.dates = dates;
+                        this.species_count = names.len();
+                        this.species.retain(|s| names.contains(s));
+                        this.records = Arc::new(records);
+                        this.table = Some(Ok(Arc::new(csv)));
+                        this.refresh(cx);
+                    }
+                    Err(err) => this.table = Some(Err(err)),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn reset_actions(&mut self) {
         self.review = Review::None;
         self.caracal = None;
-        cx.notify();
+        self.saving = None;
+        self.linking = None;
     }
 
-    fn filters(&self) -> Filters {
-        Filters {
+    fn filtered(&self) -> bool {
+        !self.species.is_empty() || !self.ratings.is_empty()
+    }
+
+    fn can_open(&self) -> bool {
+        self.filtering.is_none()
+            && self.saving.is_none()
+            && (!self.filtered() || !self.selection.chosen.is_empty())
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.reset_actions();
+        let filters = Filters {
             species: self.species.clone(),
             ratings: self.ratings.clone(),
-            ..Default::default()
-        }
-    }
-
-    fn chosen(&self) -> Vec<usize> {
-        if self.species.is_empty() && self.ratings.is_empty() {
-            return Vec::new();
-        }
-        self.records.filter(&self.filters())
+        };
+        let records = self.records.clone();
+        self.filtering = Some(cx.spawn(async move |this, cx| {
+            let selection = cx
+                .background_executor()
+                .spawn(async move { records.select(&filters) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.selection = Arc::new(selection);
+                this.filtering = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     /// The choice's name: `<date>_<species>` (up to three), or `<date>_review` for a rating alone.
@@ -159,37 +239,42 @@ impl Browse {
     }
 
     /// The review folder for the choice: in `serval_review` next to the data.
-    fn choice_target(&self, chosen: &[usize]) -> Option<PathBuf> {
-        let first = &self.records.all[*chosen.first()?];
+    fn choice_target(first: &records::Record, name: &str) -> PathBuf {
         let data = first
             .media
             .parent()
             .and_then(Path::parent)
             .unwrap_or(Path::new("."))
             .to_path_buf();
-        Some(output::command_dir(&output::default_root(&data), "review").join(self.choice_name()))
+        output::command_dir(&output::default_root(&data), "review").join(name)
     }
 
     /// Build the review folder next to the data and open it in the file manager.
     fn make_review(&mut self, cx: &mut Context<Self>) {
-        let chosen = self.chosen();
-        let Some(folder) = self.choice_target(&chosen) else {
+        if self.filtering.is_some() || self.selection.chosen.is_empty() {
             return;
-        };
-        let files: Vec<(PathBuf, PathBuf, String)> = chosen
-            .iter()
-            .map(|&i| {
-                let r = &self.records.all[i];
-                let prefix = review::prefix(&r.species, &r.individuals, &r.deployment);
-                (r.media.clone(), r.sidecar.clone(), prefix)
-            })
-            .collect();
+        }
+        let selection = self.selection.clone();
+        let records = self.records.clone();
+        let name = self.choice_name();
         self.review = Review::Making;
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.linking = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
-                .spawn(async move { review::make(&folder, &files) })
+                .spawn(async move {
+                    let folder = Self::choice_target(&records.all[selection.chosen[0]], &name);
+                    let files: Vec<_> = selection
+                        .chosen
+                        .iter()
+                        .map(|&i| {
+                            let r = &records.all[i];
+                            let prefix = review::prefix(&r.species, &r.individuals, &r.deployment);
+                            (r.media.clone(), r.sidecar.clone(), prefix)
+                        })
+                        .collect();
+                    review::make(&folder, &files)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 crate::log::line(match &outcome {
@@ -224,130 +309,125 @@ impl Browse {
                 };
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Open Caracal on the choice (its rows saved as a table next to this one), or on the whole table when
     /// nothing is chosen.
     fn open_caracal(&mut self, table: &Path, cx: &mut Context<Self>) {
         use crate::caracal::{Mode, open};
-        let chosen = self.chosen();
-        // Next to the table, as `<table>_<date>_<species>.csv`: relative paths in it still lead to the media, and the
-        // media's folder need not be writable (a read-only NAS, a disk not connected).
-        let stem = (!chosen.is_empty()).then(|| {
-            let name = table.file_stem().unwrap_or_default().to_string_lossy();
-            table.with_file_name(format!("{name}_{}", self.choice_name()))
-        });
-        let (Some(stem), Some(Ok(csv))) = (stem, &self.table) else {
-            self.caracal = None;
-            open(Mode::Review, table, cx);
+        if !self.can_open() {
+            return;
+        }
+        let Some(Ok(csv)) = &self.table else {
             return;
         };
-        let mut rows: Vec<usize> = chosen
-            .iter()
-            .flat_map(|&i| self.records.all[i].rows.iter().copied())
-            .collect();
-        rows.sort_unstable();
-        let saved = review::subset(csv, &rows, &stem);
-        crate::log::line(match &saved {
-            Ok(subset) => format!(
-                "Caracal: {} rows of {} saved as {}",
-                rows.len(),
-                table.display(),
-                subset.display()
-            ),
-            Err(err) => format!("Caracal: cannot save the chosen rows: {err}"),
-        });
-        if let Ok(subset) = &saved {
-            open(Mode::Review, subset, cx);
+        if !self.filtered() {
+            open(Mode::Review, table, cx);
+            return;
         }
-        self.caracal = Some(saved.map(|subset| (subset, chosen.len())));
+        let name = table.file_stem().unwrap_or_default().to_string_lossy();
+        let stem = table.with_file_name(format!("{name}_{}", self.choice_name()));
+        let csv = csv.clone();
+        let records = self.records.clone();
+        let selection = self.selection.clone();
+        let n = selection.chosen.len();
+        self.caracal = None;
+        self.saving = Some(cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut rows: Vec<_> = selection
+                        .chosen
+                        .iter()
+                        .flat_map(|&i| records.all[i].rows.iter().copied())
+                        .collect();
+                    rows.sort_unstable();
+                    review::subset(&csv, &rows, &stem)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = None;
+                if let Ok(subset) = &saved {
+                    open(Mode::Review, subset, cx);
+                }
+                this.caracal = Some(saved.map(|path| (path, n)));
+                cx.notify();
+            });
+        }));
         cx.notify();
+    }
+
+    fn species_row(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let tokens = cx.tokens().clone();
+        let (name, n) = &self.selection.species[i];
+        let checked = self.species.contains(name);
+        let value = name.clone();
+        h_flex()
+            .h(tokens.px("field-h"))
+            .justify_between()
+            .gap(tokens.px("space-2"))
+            .px(tokens.px("space-2"))
+            .py(px(3.))
+            .rounded(tokens.px("radius-sm"))
+            .when(checked, |row| row.bg(cx.theme().muted))
+            .child(
+                div().flex_1().min_w_0().overflow_hidden().child(
+                    Checkbox::new(("species", i))
+                        .label(name.clone())
+                        .checked(checked)
+                        .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                            if *on {
+                                this.species.insert(value.clone());
+                            } else {
+                                this.species.remove(&value);
+                            }
+                            this.refresh(cx);
+                        })),
+                ),
+            )
+            .child(
+                div()
+                    .text_size(tokens.px("text-sm"))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(count(*n)),
+            )
     }
 
     fn render_choice(&self, cx: &mut Context<Self>) -> Div {
         let tokens = cx.tokens().clone();
-        let counts = self.records.counts(&self.filters());
-        let species: Vec<&(String, usize)> = counts
-            .species
-            .iter()
-            .filter(|(s, _)| !s.is_empty())
-            .collect();
-        let hidden = if self.show_all {
-            0
-        } else {
-            species.len().saturating_sub(LISTED)
-        };
-        let mut list = v_flex().gap(px(2.));
-        for (i, (name, n)) in species.iter().take(species.len() - hidden).enumerate() {
-            let checked = self.species.contains(name);
-            let value = name.clone();
-            list = list.child(
-                h_flex()
-                    .justify_between()
-                    .gap(tokens.px("space-2"))
-                    .px(tokens.px("space-2"))
-                    .py(px(3.))
-                    .rounded(tokens.px("radius-sm"))
-                    .when(checked, |row| row.bg(cx.theme().muted))
-                    .child(
-                        div().flex_1().min_w_0().overflow_hidden().child(
-                            Checkbox::new(("species", i))
-                                .label(name.clone())
-                                .checked(checked)
-                                .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                    if *on {
-                                        this.species.insert(value.clone());
-                                    } else {
-                                        this.species.remove(&value);
-                                    }
-                                    this.review = Review::None;
-                                    this.caracal = None;
-                                    cx.notify();
-                                })),
-                        ),
+        let n = self.selection.species.len();
+        let list = div()
+            .when(n > LISTED, |d| {
+                d.on_scroll(|_, _, cx| cx.stop_propagation())
+            })
+            .when(n > 0, |d| {
+                d.child(
+                    uniform_list(
+                        "browse-list",
+                        n,
+                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                            range.map(|i| this.species_row(i, cx)).collect::<Vec<_>>()
+                        }),
                     )
-                    .child(
-                        div()
-                            .text_size(tokens.px("text-sm"))
-                            .text_color(cx.theme().muted_foreground)
-                            .child(count(*n)),
-                    ),
-            );
-        }
-        if hidden > 0 {
-            list = list.child(
-                div()
-                    .id("more-species")
-                    .px(tokens.px("space-2"))
-                    .cursor_pointer()
-                    .text_size(tokens.px("text-sm"))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(match language() {
-                        Language::Chinese => format!("… 另外 {hidden} 个"),
-                        Language::English => format!("… {hidden} more"),
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_all = true;
-                        cx.notify();
-                    })),
-            );
-        }
-        let this = cx.entity().downgrade();
-        let rating = rating_picker("browse-rating", &self.ratings, cx, move |ratings, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.ratings = ratings;
-                this.review = Review::None;
-                this.caracal = None;
-                cx.notify();
+                    .h(tokens.px("field-h") * n.min(LISTED) as f32),
+                )
             });
-        });
-        let chosen = self.chosen();
-        let videos = chosen
-            .iter()
-            .filter(|&&i| self.records.all[i].video)
-            .count();
+        let this = cx.entity().downgrade();
+        let rating = rating_picker(
+            "browse-rating",
+            &self.ratings,
+            false,
+            cx,
+            move |ratings, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.ratings = ratings;
+                    this.refresh(cx);
+                });
+            },
+        );
+        let chosen = &self.selection.chosen;
+        let videos = self.selection.videos;
         v_flex()
             .gap(tokens.px("space-3"))
             .child(
@@ -375,11 +455,13 @@ impl Browse {
                                                 "invert-species",
                                                 t("反选", "Invert"),
                                                 {
-                                                    let all: BTreeSet<String> = species
-                                                        .iter()
-                                                        .map(|(name, _)| name.clone())
-                                                        .collect();
                                                     move |this| {
+                                                        let all: BTreeSet<_> = this
+                                                            .selection
+                                                            .species
+                                                            .iter()
+                                                            .map(|(s, _)| s.clone())
+                                                            .collect();
                                                         this.species = all
                                                             .difference(&this.species)
                                                             .cloned()
@@ -403,7 +485,11 @@ impl Browse {
                     .child(rating.w(px(240.))),
             )
             .child(help_line(
-                if chosen.is_empty() {
+                if self.filtering.is_some() {
+                    t("正在统计匹配项…", "Counting matches…").into()
+                } else if self.filtered() && chosen.is_empty() {
+                    t("没有符合条件的文件", "No matching files").into()
+                } else if chosen.is_empty() {
                     t("选择物种或评分。", "Choose species or a rating.").to_string()
                 } else {
                     match language() {
@@ -469,9 +555,7 @@ fn choice_link(
         .child(label)
         .on_click(cx.listener(move |this, _, _, cx| {
             change(this);
-            this.review = Review::None;
-            this.caracal = None;
-            cx.notify();
+            this.refresh(cx);
         }))
 }
 
@@ -493,6 +577,9 @@ impl Render for Browse {
         let tokens = cx.tokens().clone();
         let csv = self.csv_path(cx);
         let summary = match &self.table {
+            None if self.loading.is_some() => {
+                help_line(t("正在读取…", "Reading…"), Tone::Quiet, cx)
+            }
             None if csv.is_some() => help_line(
                 t("找不到这个表格", "This table does not exist"),
                 Tone::Danger,
@@ -509,36 +596,22 @@ impl Render for Browse {
                 cx,
             ),
             Some(Ok(table)) => {
-                let species: BTreeSet<&String> =
-                    self.records.all.iter().flat_map(|r| &r.species).collect();
-                let times: Vec<&String> = self
-                    .records
-                    .all
-                    .iter()
-                    .map(|r| &r.datetime)
-                    .filter(|d| !d.is_empty())
-                    .collect();
                 let mut text = match language() {
                     Language::Chinese => format!(
                         "{} 行 · {} 个文件 · {} 个物种",
                         count(table.rows.len()),
                         count(self.records.all.len()),
-                        count(species.len())
+                        count(self.species_count)
                     ),
                     Language::English => format!(
                         "{} rows · {} files · {} species",
                         count(table.rows.len()),
                         count(self.records.all.len()),
-                        count(species.len())
+                        count(self.species_count)
                     ),
                 };
-                if let (Some(first), Some(last)) = (times.iter().min(), times.iter().max()) {
-                    text.push_str(&format!(
-                        " · {} {} {}",
-                        &first[..first.len().min(10)],
-                        t("至", "to"),
-                        &last[..last.len().min(10)]
-                    ));
+                if let Some((first, last)) = &self.dates {
+                    text.push_str(&format!(" · {} {} {}", first, t("至", "to"), last));
                 }
                 help_line(text, Tone::Quiet, cx)
             }
@@ -629,7 +702,7 @@ impl Render for Browse {
                 .child(table_card)
                 .child(apply);
         };
-        let chosen = self.chosen().len();
+        let chosen = self.selection.chosen.len();
 
         let review_status: Option<Div> = match &self.review {
             Review::None => None,
@@ -756,7 +829,7 @@ impl Render for Browse {
             Button::new("make-review")
                 .outline()
                 .label(t("建立查看文件夹", "Make a review folder"))
-                .disabled(chosen == 0 || matches!(self.review, Review::Making))
+                .disabled(self.filtering.is_some() || chosen == 0 || matches!(self.review, Review::Making))
                 .on_click(cx.listener(|this, _, _, cx| this.make_review(cx)))
                 .into_any_element(),
             Some(
@@ -800,7 +873,8 @@ impl Render for Browse {
                 ),
                 Button::new("open-caracal")
                     .outline()
-                    .label(t("打开 Caracal", "Open Caracal"))
+                    .disabled(!self.can_open())
+                    .label(if self.saving.is_some(){t("正在保存…","Saving…")}else{t("打开 Caracal", "Open Caracal")})
                     .on_click(cx.listener(move |this, _, _, cx| this.open_caracal(&path, cx)))
                     .into_any_element(),
                 caracal_status,
@@ -814,5 +888,41 @@ impl Render for Browse {
             .child(explorer)
             .child(caracal)
             .child(apply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Browse;
+    use gpui_kit::{Render, TestAppContext, component::ThemeMode};
+
+    #[gpui_kit::test]
+    fn unsupported_dates_and_empty_filters_do_not_broaden_reviews(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(ThemeMode::Light, cx);
+        });
+        let (view, cx) = cx.add_window_view(Browse::new);
+        let dir = tempfile::tempdir().unwrap();
+        let table = dir.path().join("tags.csv");
+        std::fs::write(
+            &table,
+            "path,species,rating,datetime\na.jpg,Fox,3,2026年12月29日\n",
+        )
+        .unwrap();
+        view.update_in(cx, |v, win, cx| {
+            v.set_table(table.display().to_string(), win, cx)
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |v, win, cx| {
+            let _ = v.render(win, cx);
+            assert!(v.can_open() && v.dates.is_none());
+            assert_eq!(v.records.all.len(), 1);
+            v.ratings.insert(5);
+            v.refresh(cx);
+            assert!(!v.can_open());
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |v, _, _| assert!(!v.can_open()));
     }
 }

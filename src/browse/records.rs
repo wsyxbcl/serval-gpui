@@ -1,9 +1,9 @@
 //! Browse records (Design/spec/browse.md §2–3): one record per media file, merged from the table's rows; filters
-//! on species, rating, deployment and folder with faceted counts (each list counts under the other filters).
+//! on species and ratings. The species counts respect the current ratings.
 
 use crate::table::Csv;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
@@ -15,8 +15,6 @@ pub struct Record {
     pub rating: u8,
     pub datetime: String,
     pub deployment: String,
-    /// The folder below what every path shares ("DQ01/100MEDIA").
-    pub folder: String,
     pub video: bool,
     /// The table rows of this file (a file with two species has two), for writing a chosen subset.
     pub rows: Vec<usize>,
@@ -31,25 +29,19 @@ pub struct Records {
 pub struct Filters {
     pub species: BTreeSet<String>,
     pub ratings: BTreeSet<u8>,
-    pub deployments: BTreeSet<String>,
-    pub folders: BTreeSet<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Facet {
-    Species,
-    Rating,
-    Deployment,
-    Folder,
-}
-
-/// Counts per value of each facet, under the other facets' filters.
 #[derive(Default)]
-pub struct Counts {
+pub struct Selection {
     pub species: Vec<(String, usize)>,
-    pub ratings: [usize; 6],
-    pub deployments: Vec<(String, usize)>,
-    pub folders: Vec<(String, usize)>,
+    pub chosen: Vec<usize>,
+    pub videos: usize,
+}
+
+impl Filters {
+    pub fn active(&self) -> bool {
+        !self.species.is_empty() || !self.ratings.is_empty()
+    }
 }
 
 impl Records {
@@ -101,7 +93,6 @@ impl Records {
                     rating: 0,
                     datetime: String::new(),
                     deployment,
-                    folder: String::new(),
                     video,
                     rows: Vec::new(),
                 });
@@ -127,22 +118,6 @@ impl Records {
                 record.datetime = csv.cell(row, datetime).to_string();
             }
         }
-        // Folders below the common prefix of every file's folder.
-        let parents: Vec<PathBuf> = all
-            .iter()
-            .map(|r| r.media.parent().map(Path::to_path_buf).unwrap_or_default())
-            .collect();
-        let common = common_prefix(&parents);
-        for (record, parent) in all.iter_mut().zip(&parents) {
-            let relative = parent.strip_prefix(&common).unwrap_or(parent);
-            record.folder = relative.to_string_lossy().replace('\\', "/");
-            if record.folder.is_empty() {
-                record.folder = parent
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-            }
-        }
         all.sort_by(|a, b| {
             a.datetime
                 .cmp(&b.datetime)
@@ -151,79 +126,51 @@ impl Records {
         Records { all }
     }
 
-    pub fn keeps(filters: &Filters, record: &Record, skip: Option<Facet>) -> bool {
-        let species = skip == Some(Facet::Species)
-            || filters.species.is_empty()
-            || record.species.iter().any(|s| filters.species.contains(s))
-            || (record.species.is_empty() && filters.species.contains(""));
-        let rating = skip == Some(Facet::Rating)
-            || filters.ratings.is_empty()
-            || filters.ratings.contains(&record.rating);
-        let deployment = skip == Some(Facet::Deployment)
-            || filters.deployments.is_empty()
-            || filters.deployments.contains(&record.deployment);
-        let folder = skip == Some(Facet::Folder)
-            || filters.folders.is_empty()
-            || filters.folders.contains(&record.folder);
-        species && rating && deployment && folder
+    pub fn dates(&self) -> Option<(String, String)> {
+        // Records are sorted. A non-ISO date cannot safely be truncated at a byte offset.
+        let mut dates = self.all.iter().filter_map(|record| {
+            let date = record.datetime.get(..10)?;
+            chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+            Some(date)
+        });
+        let first = dates.next()?;
+        Some((
+            first.to_owned(),
+            dates.next_back().unwrap_or(first).to_owned(),
+        ))
     }
 
-    /// The records the filters keep, by index, in time order.
-    pub fn filter(&self, filters: &Filters) -> Vec<usize> {
-        (0..self.all.len())
-            .filter(|&i| Self::keeps(filters, &self.all[i], None))
-            .collect()
-    }
-
-    pub fn counts(&self, filters: &Filters) -> Counts {
-        let mut species: BTreeMap<String, usize> = BTreeMap::new();
-        let mut deployments: BTreeMap<String, usize> = BTreeMap::new();
-        let mut folders: BTreeMap<String, usize> = BTreeMap::new();
-        let mut counts = Counts::default();
-        for record in &self.all {
-            if Self::keeps(filters, record, Some(Facet::Species)) {
-                if record.species.is_empty() {
-                    *species.entry(String::new()).or_default() += 1;
-                }
-                for s in &record.species {
-                    *species.entry(s.clone()).or_default() += 1;
-                }
+    pub fn select(&self, filters: &Filters) -> Selection {
+        let mut counts = BTreeMap::<&str, usize>::new();
+        let mut selection = Selection::default();
+        for (index, record) in self.all.iter().enumerate() {
+            if !filters.ratings.is_empty() && !filters.ratings.contains(&record.rating) {
+                continue;
             }
-            if Self::keeps(filters, record, Some(Facet::Rating)) {
-                counts.ratings[record.rating as usize] += 1;
+            for name in &record.species {
+                *counts.entry(name).or_default() += 1;
             }
-            if Self::keeps(filters, record, Some(Facet::Deployment)) {
-                *deployments.entry(record.deployment.clone()).or_default() += 1;
-            }
-            if Self::keeps(filters, record, Some(Facet::Folder)) {
-                *folders.entry(record.folder.clone()).or_default() += 1;
+            if filters.active()
+                && (filters.species.is_empty()
+                    || record
+                        .species
+                        .iter()
+                        .any(|name| filters.species.contains(name)))
+            {
+                selection.chosen.push(index);
+                selection.videos += usize::from(record.video);
             }
         }
-        // Species most first; deployments and folders by name.
-        counts.species = species.into_iter().collect();
-        counts
+        // A selected species stays available to uncheck when a rating excludes it.
+        for name in &filters.species {
+            counts.entry(name).or_default();
+        }
+        selection.species = counts.into_iter().map(|(s, n)| (s.to_owned(), n)).collect();
+        selection
             .species
-            .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        counts.deployments = deployments.into_iter().collect();
-        counts.folders = folders.into_iter().collect();
-        counts
+            .sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        selection
     }
-}
-
-fn common_prefix(paths: &[PathBuf]) -> PathBuf {
-    let Some(first) = paths.first() else {
-        return PathBuf::new();
-    };
-    let mut prefix: Vec<_> = first.components().collect();
-    for path in &paths[1..] {
-        let shared = prefix
-            .iter()
-            .zip(path.components())
-            .take_while(|(a, b)| **a == *b)
-            .count();
-        prefix.truncate(shared);
-    }
-    prefix.iter().collect()
 }
 
 #[cfg(test)]
@@ -255,13 +202,8 @@ mod tests {
             .find(|r| r.media.ends_with("a.jpg"))
             .unwrap();
         assert_eq!(
-            (
-                a.species.len(),
-                a.rating,
-                a.deployment.as_str(),
-                a.folder.as_str()
-            ),
-            (2, 5, "DQ01", "DQ01")
+            (a.species.len(), a.rating, a.deployment.as_str()),
+            (2, 5, "DQ01")
         );
         assert!(
             records
@@ -270,12 +212,12 @@ mod tests {
                 .any(|r| r.media.ends_with("c.jpg") && r.sidecar.ends_with("c.jpg.xmp"))
         );
 
-        let filters = Filters {
+        let mut filters = Filters {
             species: ["Snow leopard".to_string()].into(),
             ..Default::default()
         };
-        assert_eq!(records.filter(&filters).len(), 2);
-        let counts = records.counts(&filters);
+        let counts = records.select(&filters);
+        assert_eq!(counts.chosen.len(), 2);
         // The species list still counts every species (its own filter is not applied to it) …
         assert!(
             counts
@@ -283,7 +225,9 @@ mod tests {
                 .iter()
                 .any(|(s, n)| s == "Blue sheep" && *n == 1)
         );
-        // … while the rating list counts only snow leopards.
-        assert_eq!(counts.ratings, [1, 0, 0, 0, 0, 1]);
+        filters.ratings.insert(3);
+        let empty = records.select(&filters);
+        assert!(empty.chosen.is_empty());
+        assert_eq!(empty.species, [("Snow leopard".into(), 0)]);
     }
 }

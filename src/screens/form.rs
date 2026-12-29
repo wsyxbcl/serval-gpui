@@ -220,6 +220,7 @@ pub fn segmented(
 pub fn rating_picker(
     id: &'static str,
     chosen: &std::collections::BTreeSet<u8>,
+    locked: bool,
     cx: &App,
     on_change: impl Fn(std::collections::BTreeSet<u8>, &mut App) + Clone + 'static,
 ) -> Div {
@@ -235,7 +236,7 @@ pub fn rating_picker(
             (id, rating as usize),
             rating.to_string(),
             selected,
-            false,
+            locked,
             cx,
             move |_, _, cx| change(next.clone(), cx),
         ));

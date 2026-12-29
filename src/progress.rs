@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
 #[derive(Default)]
@@ -59,7 +59,7 @@ impl Folder {
 struct Results {
     root: PathBuf,
     table: PathBuf,
-    csv: Csv,
+    csv: Arc<Csv>,
     tree: Folder,
     changed: usize,
     removed: usize,
@@ -98,39 +98,13 @@ impl Results {
         Ok(Self {
             root,
             table,
-            csv,
+            csv: Arc::new(csv),
             tree,
             changed,
             removed,
             failed,
             scanned_at,
         })
-    }
-    fn open(&self, folder: &Path, cx: &mut App) -> Result<(), String> {
-        let table = if folder.as_os_str().is_empty() {
-            self.table.clone()
-        } else {
-            let prefix = self.root.join(folder);
-            let column = self.csv.column("path");
-            let rows: Vec<_> = self
-                .csv
-                .rows
-                .iter()
-                .enumerate()
-                .filter_map(|(i, row)| {
-                    Path::new(self.csv.cell(row, column))
-                        .starts_with(&prefix)
-                        .then_some(i)
-                })
-                .collect();
-            review::subset(
-                &self.csv,
-                &rows,
-                &self.table.with_file_name("progress_selection"),
-            )?
-        };
-        caracal::open(Mode::Species, &table, cx);
-        Ok(())
     }
 }
 
@@ -139,6 +113,7 @@ pub struct Progress {
     program: Option<PathBuf>,
     root: Option<PathBuf>,
     results: Option<Results>,
+    opening: Option<Task<()>>,
     expanded: BTreeSet<PathBuf>,
     pub(crate) busy: bool,
     status: String,
@@ -155,8 +130,50 @@ impl Progress {
         self.results = Results::read(root, path.to_owned(), 3, 0, 1, SystemTime::now()).ok();
         cx.notify();
     }
+    fn open(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        let Some(data) = &self.results else { return };
+        if self.busy || self.opening.is_some() {
+            return;
+        }
+        self.error = None;
+        if folder.as_os_str().is_empty() {
+            caracal::open(Mode::Species, &data.table, cx);
+            return;
+        }
+        let csv = data.csv.clone();
+        let prefix = data.root.join(folder);
+        let stem = data.table.with_file_name("progress_selection");
+        self.opening = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let column = csv.column("path");
+                    let rows: Vec<_> = csv
+                        .rows
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, row)| {
+                            Path::new(csv.cell(row, column))
+                                .starts_with(&prefix)
+                                .then_some(i)
+                        })
+                        .collect();
+                    review::subset(&csv, &rows, &stem)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.opening = None;
+                match result {
+                    Ok(table) => caracal::open(Mode::Species, &table, cx),
+                    Err(err) => this.error = Some(err),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
     fn refresh(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || self.opening.is_some() {
             return;
         }
         let Some(program) = self.program.clone() else {
@@ -249,12 +266,12 @@ impl Progress {
                         ui::outline_button(
                             "clear-progress",
                             t("清除缓存", "Clear cache"),
-                            self.busy,
+                            self.busy || self.opening.is_some(),
                             cx,
                         )
                         .on_click(move |_, _, cx| {
                             entity.update(cx, |view, cx| {
-                                if view.busy {
+                                if view.busy || view.opening.is_some() {
                                     return;
                                 }
                                 match progress_cache::clear(&root) {
@@ -375,13 +392,8 @@ impl Progress {
             .child(ui::external_link_button(
                 ("progress-caracal", idx),
                 t("Caracal 中查看", "Open in Caracal"),
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    if let Some(results) = &this.results {
-                        this.error = results.open(&folder, cx).err();
-                        cx.notify();
-                    }
-                }),
+                self.busy || self.opening.is_some(),
+                cx.listener(move |this, _, _, cx| this.open(&folder, cx)),
             ));
         out.push(line);
         if depth == 0 || self.expanded.contains(path) {

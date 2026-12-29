@@ -14,7 +14,11 @@ pub fn default_root(input: &Path) -> PathBuf {
         return root.to_path_buf();
     }
     let input = input.components().as_path();
-    let name = if input.extension().is_some_and(|ext| ext == "csv") || input.is_file() {
+    let name = if input
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+        || input.is_file()
+    {
         input.file_stem()
     } else {
         input.file_name()
