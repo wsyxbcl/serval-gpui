@@ -37,9 +37,19 @@ type JpegCache = (
     u64,
     Arc<image::DynamicImage>,
 );
-struct Preview {
-    jpeg: Option<JpegCache>,
+#[derive(Clone, PartialEq)]
+struct PreviewKey {
     path: PathBuf,
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    picture: Picture,
+    metadata: maze_serval_gpui::redaction::labels::Metadata,
+    moment: video::Moment,
+}
+
+struct Preview {
+    key: PreviewKey,
+    jpeg: Option<JpegCache>,
     image: Arc<Image>,
     aspect: f32,
     draw: Option<Draw>,
@@ -170,6 +180,15 @@ impl Redaction {
                     } else {
                         picture
                     };
+                    let stat = path.metadata()?;
+                    let key = PreviewKey {
+                        path: path.clone(),
+                        modified: stat.modified().ok(),
+                        len: stat.len(),
+                        picture,
+                        metadata,
+                        moment,
+                    };
                     if video::is_video(&path) {
                         let tools = video::Tools::find(tools_dir.as_deref())?;
                         let bytes = video::process(
@@ -187,13 +206,12 @@ impl Redaction {
                             image::load_from_memory(&bytes).map_err(std::io::Error::other)?;
                         return Ok(Preview {
                             jpeg: None,
-                            path,
+                            key,
                             aspect: thumb.width() as f32 / thumb.height() as f32,
                             image: Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)),
                             draw,
                         });
                     }
-                    let stat = path.metadata()?;
                     let stamp = stat.modified()?;
                     let base = match cached {
                         Some((ref p, time, len, ref image))
@@ -223,8 +241,8 @@ impl Redaction {
                         .write_to(&mut thumbnail, image::ImageFormat::Jpeg)
                         .map_err(std::io::Error::other)?;
                     Ok::<_, std::io::Error>(Preview {
-                        jpeg: Some((path.clone(), stamp, stat.len(), base)),
-                        path,
+                        jpeg: Some((path, stamp, stat.len(), base)),
+                        key,
                         aspect: image.width() as f32 / image.height() as f32,
                         image: Arc::new(Image::from_bytes(
                             ImageFormat::Jpeg,
@@ -917,7 +935,8 @@ impl Render for Redaction {
             .preview
             .as_ref()
             .map(|p| {
-                p.path
+                p.key
+                    .path
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()

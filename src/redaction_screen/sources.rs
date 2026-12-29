@@ -53,7 +53,6 @@ impl Redaction {
         }
         self.source = Source::Reading(path.clone());
         self.cancel_preview();
-        self.preview = None;
         self.reset_result(cx);
         // Dropping the previous task prevents an older read replacing a newer choice.
         self.list_task = Some(cx.spawn(async move |this, cx| {

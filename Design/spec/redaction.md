@@ -14,7 +14,9 @@
   with a usable pair qualifies that path. This filter cannot detect coordinates printed on an image.
   If columns are missing, explain how to produce them. Never silently broaden a GPS-only selection.
 - Automatically preview a supported file from the selected files, folder or filtered list.
-  Keep the current sample if still eligible. Next sample advances within the selection and wraps.
+  Keep the current sample if still eligible. Resolve aliases on explicit selection while
+  respecting batch boundaries and excluded symlinks. Reuse a completed preview when the same
+  unmodified sample remains selected under the same rules. Next sample advances within the selection and wraps.
   Allow picking a specific sample within the selection, or a standalone example before choosing inputs.
   Cancelling the picker and changing metadata or output leave the picture intact. Refresh the same
   sample after a picture edit. Discover files off the UI thread and stop at the first match.

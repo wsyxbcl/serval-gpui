@@ -15,8 +15,8 @@ Rules:
 
 - [x] Resolve executable names and relative input paths consistently. Count per-species copies.
 - [x] Keep Browse responsive, handle unusual dates and distinguish empty matches from no filters.
-- [ ] Move large table previews and subset exports off the UI thread. Avoid redundant table checks.
-- [ ] Cancel stale directory scans, aggregate capture paths and reuse unchanged redaction samples.
+- [x] Move large table previews and subset exports off the UI thread. Avoid redundant table checks.
+- [x] Cancel stale directory scans, aggregate capture paths and reuse unchanged redaction samples.
 
 - [x] Keep extraction previews responsive on large tables and support unfiltered media and whole events.
 

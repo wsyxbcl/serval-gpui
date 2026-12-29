@@ -8,7 +8,7 @@ const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metadata {
     pub advanced: bool,
     pub remove_gps: bool,

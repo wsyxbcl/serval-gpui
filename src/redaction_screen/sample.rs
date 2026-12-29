@@ -21,25 +21,52 @@ impl Source {
             [dir] if matches!(self, Self::Picked(_)) && dir.is_dir() => Some(dir),
             _ => None,
         };
-        let eligible = |path: &Path| {
+        let eligible = |path: &Path| -> Option<PathBuf> {
             if !export::supported(path) || !path.is_file() {
-                return false;
+                return None;
             }
             if let Some(root) = folder {
-                return path.starts_with(root)
+                // Resolve aliases outside the selected root, but never traverse links in the tree.
+                let actual = path.canonicalize().ok()?;
+                let base = root.canonicalize().ok()?;
+                let relative = actual.strip_prefix(&base).ok()?;
+                if path.starts_with(root)
                     && path
                         .ancestors()
                         .take_while(|p| p != root)
-                        .all(|p| !p.is_symlink() && p.file_name().is_some());
+                        .any(|p| p.is_symlink() || p.file_name().is_none())
+                {
+                    return None;
+                }
+                return Some(root.join(relative));
             }
-            (matches!(self, Self::Picked(_)) && paths.is_empty()) || paths.iter().any(|p| p == path)
+            if (matches!(self, Self::Picked(_)) && paths.is_empty())
+                || paths.iter().any(|p| p == path)
+            {
+                return Some(path.to_owned());
+            }
+            // Only probe plausible aliases, not every entry on a removable drive.
+            let target = path.canonicalize().ok()?;
+            let name = target.file_name()?;
+            paths
+                .iter()
+                .take_while(|_| !stop.load(Ordering::Relaxed))
+                .find(|candidate| {
+                    candidate
+                        .file_name()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                        && candidate.canonicalize().is_ok_and(|p| p == target)
+                })
+                .cloned()
         };
         match choice {
-            SampleChoice::Pick(path) => return eligible(path).then(|| path.clone()),
-            SampleChoice::Keep if current.is_some_and(eligible) => {
-                return current.map(Path::to_owned);
+            SampleChoice::Pick(path) => return eligible(path),
+            SampleChoice::Keep => {
+                if let Some(selected) = current.and_then(eligible) {
+                    return Some(selected);
+                }
             }
-            _ => {}
+            SampleChoice::Next => {}
         }
 
         let next = matches!(choice, SampleChoice::Next);
@@ -121,16 +148,42 @@ impl Redaction {
         let gps = self.gps_only;
         let current = self.sample.clone();
         let explicit = matches!(choice, SampleChoice::Pick(_));
-        if !explicit {
+        let cached = self
+            .preview
+            .as_ref()
+            .filter(|p| {
+                matches!(choice, SampleChoice::Keep)
+                    && p.draw.is_none()
+                    && p.key.picture == self.picture
+                    && p.key.moment == self.moment
+                    && p.key.metadata == self.metadata
+                    && p.key.modified.is_some()
+            })
+            .map(|p| p.key.clone());
+        if !explicit && cached.is_none() {
             self.preview = None;
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.preview_stop = Some(stop.clone());
         cx.spawn(async move |this, cx| {
             let cancel = stop.clone();
-            let selected = cx
+            let (selected, reuse) = cx
                 .background_executor()
-                .spawn(async move { source.sample(gps, current.as_deref(), &choice, &cancel) })
+                .spawn(async move {
+                    let selected = source.sample(gps, current.as_deref(), &choice, &cancel);
+                    let reuse = cached.is_some_and(|key| {
+                        selected
+                            .as_ref()
+                            .and_then(|path| path.canonicalize().ok())
+                            .is_some_and(|p| {
+                                p == key.path
+                                    && p.metadata().is_ok_and(|m| {
+                                        m.len() == key.len && m.modified().ok() == key.modified
+                                    })
+                            })
+                    });
+                    (selected, reuse)
+                })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 if stop.load(Ordering::Relaxed) {
@@ -148,9 +201,10 @@ impl Redaction {
                     ));
                 } else {
                     view.sample = selected;
-                    if view.sample.is_some() {
-                        view.preview(None, cx);
-                    } else {
+                    if !reuse {
+                        view.preview = None;
+                    }
+                    if view.sample.is_none() {
                         view.jpeg_cache = None;
                         view.status = Some((
                             BarTone::Warning,
@@ -160,6 +214,8 @@ impl Redaction {
                             )
                             .into(),
                         ));
+                    } else if !reuse {
+                        view.preview(None, cx);
                     }
                 }
                 cx.notify();
@@ -210,6 +266,10 @@ mod tests {
             Some(&b)
         );
         assert_eq!(list.sample(true, Some(&b), &Keep, &stop).as_ref(), Some(&a));
+        assert_eq!(
+            list.sample(true, None, &Pick(folder.join("../sub/a.jpg")), &stop),
+            Some(a.clone())
+        );
         assert!(list.sample(true, Some(&a), &Pick(b), &stop).is_none());
     }
 }
