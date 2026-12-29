@@ -3,7 +3,9 @@
 //! match is counted and sized before the run, and the kept folders are picked on a real path.
 
 use super::Plan;
-use super::form::{Tone, accept_drop, card, field, help_line, output_field, segmented};
+use super::form::{
+    Tone, accept_drop, card, field, help_line, output_field, rating_picker, segmented,
+};
 use crate::i18n::{Language, count, language, t};
 use crate::output;
 use crate::repair::TableCheck;
@@ -19,14 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const VISIBLE_SPECIES: usize = 8;
-/// Rating choices: all, ≥ 3, ≥ 4, 5.
-const RATINGS: [Option<(f64, bool)>; 4] = [
-    None,
-    Some((3.0, false)),
-    Some((4.0, false)),
-    Some((5.0, true)),
-];
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Unit {
     Media,
@@ -64,7 +58,9 @@ pub struct ExtractForm {
     species: Vec<(String, usize)>,
     untagged: usize,
     selected: BTreeSet<String>,
-    rating: usize,
+    ratings: BTreeSet<u8>,
+    advanced: bool,
+    expression: Entity<InputState>,
     show_all: bool,
     level: Option<usize>,
     keep_dirs: Option<usize>,
@@ -87,7 +83,14 @@ impl ExtractForm {
                 .placeholder(t("选择标签表或事件表", "Choose a tags or events table"))
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("搜索", "Search")));
+        let expression =
+            cx.new(|cx| InputState::new(window, cx).placeholder("individual:F01 and rating:3-5"));
         let subscriptions = vec![
+            cx.subscribe(&expression, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&csv, window, |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.csv_changed(cx);
@@ -109,7 +112,9 @@ impl ExtractForm {
             species: Vec::new(),
             untagged: 0,
             selected: BTreeSet::new(),
-            rating: 0,
+            ratings: BTreeSet::new(),
+            advanced: false,
+            expression,
             show_all: false,
             level: None,
             keep_dirs: None,
@@ -183,13 +188,11 @@ impl ExtractForm {
     }
 
     fn rating_matches(&self, record: &Record) -> bool {
-        match RATINGS[self.rating] {
-            None => true,
-            Some((min, exact)) => record
+        self.ratings.is_empty()
+            || record
                 .rating
                 .parse::<f64>()
-                .is_ok_and(|r| if exact { r == min } else { r >= min }),
-        }
+                .is_ok_and(|r| self.ratings.iter().any(|&chosen| r == f64::from(chosen)))
     }
 
     fn record_matches(&self, record: &Record) -> bool {
@@ -210,7 +213,11 @@ impl ExtractForm {
         let table = table.clone();
         let mut counts: HashMap<&str, usize> = HashMap::new();
         let mut untagged = 0;
-        for record in table.records.iter().filter(|r| self.rating_matches(r)) {
+        for record in table
+            .records
+            .iter()
+            .filter(|r| self.advanced || self.rating_matches(r))
+        {
             if self.unit != Unit::Media && record.event_id.is_empty() {
                 continue;
             }
@@ -230,7 +237,7 @@ impl ExtractForm {
             .map(|(s, n)| (s.to_string(), n))
             .collect();
         // Chosen species stay listed even when the rating leaves none of them.
-        for chosen in &self.selected {
+        for chosen in self.selected.iter().filter(|_| !self.advanced) {
             if !species.iter().any(|(s, _)| s == chosen) {
                 species.push((chosen.clone(), 0));
             }
@@ -244,8 +251,8 @@ impl ExtractForm {
         let mut seen = HashSet::new();
         let mut deployments: HashSet<&str> = HashSet::new();
         let mut tags: HashMap<&str, (BTreeSet<&str>, BTreeSet<&str>)> = HashMap::new();
-        let nothing_chosen = self.selected.is_empty() && self.rating == 0;
-        if !nothing_chosen {
+        let nothing_chosen = self.selected.is_empty() && self.ratings.is_empty();
+        if !nothing_chosen && !self.advanced {
             let events: HashSet<&str> = table
                 .records
                 .iter()
@@ -351,18 +358,21 @@ impl ExtractForm {
         .detach();
     }
 
-    fn output_dir(&self, input: Option<&Path>) -> Option<PathBuf> {
+    fn output_dir(&self, input: Option<&Path>, cx: &App) -> Option<PathBuf> {
         output::destination(input, "extract", self.custom_output.as_deref()).map(|mut dir| {
             if self.custom_output.is_none() {
-                dir.push(self.run_folder());
+                dir.push(self.run_folder(cx));
             }
             dir
         })
     }
 
-    /// Serval's filter for the choice: a single species as `-f species`, a rating alone as `-f rating` (a range), anything
-    /// else as an advanced expression.
-    fn filter(&self) -> Option<(&'static str, String)> {
+    fn filter(&self, cx: &App) -> Option<(&'static str, String)> {
+        if self.advanced {
+            let input = self.expression.read(cx).value();
+            let value = input.trim();
+            return (!value.is_empty()).then(|| ("advanced", value.to_owned()));
+        }
         if self.unit != Unit::Media {
             return self.selected.first().map(|value| {
                 (
@@ -375,42 +385,38 @@ impl ExtractForm {
                 )
             });
         }
-        let rating = RATINGS[self.rating].map(|(min, exact)| {
-            if exact {
-                format!("{min}")
-            } else {
-                format!(">={min}")
+        // Numeric ranges also match decimal spellings such as 3.0.
+        let mut ranges: Vec<(u8, u8)> = Vec::new();
+        for &r in &self.ratings {
+            match ranges.last_mut() {
+                Some(last) if last.1 + 1 == r => last.1 = r,
+                _ => ranges.push((r, r)),
             }
-        });
-        match (self.selected.len(), rating) {
-            (0, None) => None,
-            (1, None) => Some(("species", self.selected.first().unwrap().clone())),
-            // `-f rating` takes an exact value or a range, not `>=`; a range also reads 5.0 as 5.
-            (0, Some(_)) => RATINGS[self.rating].map(|(min, _)| ("rating", format!("{min}-5"))),
-            (_, rating) => {
-                let species = self
-                    .selected
-                    .iter()
-                    .map(|s| format!("sp:{}", filter_value(s)))
-                    .collect::<Vec<_>>()
-                    .join(" or ");
-                Some((
-                    "advanced",
-                    match rating {
-                        Some(rating) if self.selected.len() > 1 => {
-                            format!("({species}) and r:{rating}")
-                        }
-                        Some(rating) => format!("{species} and r:{rating}"),
-                        None => species,
-                    },
-                ))
-            }
+        }
+        let species = self
+            .selected
+            .iter()
+            .map(|s| format!("sp:{}", filter_value(s)))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        let rating = ranges
+            .iter()
+            .map(|(min, max)| format!("r:{min}-{max}"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        match (self.selected.len(), ranges.as_slice()) {
+            (0, []) => None,
+            (1, []) => Some(("species", self.selected.first().unwrap().clone())),
+            (0, [(min, max)]) => Some(("rating", format!("{min}-{max}"))),
+            (_, []) => Some(("advanced", species)),
+            (0, _) => Some(("advanced", rating)),
+            _ => Some(("advanced", format!("({species}) and ({rating})"))),
         }
     }
 
     /// The default folder this choice is copied into: dated and named after the choice, so running the same choice again
     /// continues it (finished files are skipped) instead of starting a new copy.
-    fn run_folder(&self) -> String {
+    fn run_folder(&self, cx: &App) -> String {
         let mut name: Vec<String> = self.selected.iter().take(3).cloned().collect();
         if self.selected.len() > 3 {
             name.push(match language() {
@@ -419,10 +425,15 @@ impl ExtractForm {
             });
         }
         let mut name = name.join("+");
-        match RATINGS[self.rating] {
-            Some((min, true)) => name.push_str(&format!("_rating{min}")),
-            Some((min, false)) => name.push_str(&format!("_rating{min}up")),
-            None => {}
+        if self.advanced {
+            // Keep different queries separate without putting user expressions in paths.
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            self.expression.read(cx).value().trim().hash(&mut hash);
+            name = format!("advanced_{:016x}", hash.finish());
+        } else if !self.ratings.is_empty() {
+            name.push_str("_rating");
+            name.extend(self.ratings.iter().map(u8::to_string));
         }
         let today = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -441,7 +452,9 @@ impl ExtractForm {
     pub fn plan(&self, cx: &App) -> Plan {
         let csv = self.csv_path(cx);
         let mut args = vec!["extract".to_string()];
-        if let Some((kind, value)) = self.filter() {
+        let filter = self.filter(cx);
+        let has_filter = filter.is_some();
+        if let Some((kind, value)) = filter {
             args.extend(["-f".into(), kind.into(), "-v".into(), value]);
         }
         if self.unit != Unit::Media {
@@ -463,7 +476,7 @@ impl ExtractForm {
                 "species".into(),
             ]);
         }
-        if let (Some(csv), Some(dir)) = (&csv, self.output_dir(csv.as_deref())) {
+        if let (Some(csv), Some(dir)) = (&csv, self.output_dir(csv.as_deref(), cx)) {
             args.extend([
                 "-o".into(),
                 dir.to_string_lossy().into(),
@@ -487,13 +500,21 @@ impl ExtractForm {
                 "Choose a Serval with event extraction in Settings",
             )
             .into()),
-            _ if self.filter().is_none() => Err(t("选择提取条件", "choose a filter").to_string()),
-            _ if self.matched.records == 0 => {
+            _ if self.advanced && !has_filter => {
+                Err(t("输入筛选表达式", "enter a filter expression").into())
+            }
+            _ if !has_filter => Err(t("选择提取条件", "choose a filter").to_string()),
+            _ if !self.advanced && self.matched.records == 0 => {
                 Err(t("没有符合条件的记录", "nothing matches").to_string())
             }
             _ if self.keep_dirs.is_none() => {
                 Err(t("选择保留的文件夹", "choose the folders to keep").to_string())
             }
+            _ if self.advanced => Ok(t(
+                "由 Serval 在运行时计算匹配结果",
+                "Serval evaluates the filter at run time",
+            )
+            .into()),
             _ => Ok(self.match_line()),
         };
         let cwd = output::working_dir(csv.as_deref(), self.custom_output.as_deref());
@@ -525,7 +546,7 @@ impl ExtractForm {
     pub fn values(&self, _cx: &App) -> Vec<(&'static str, String)> {
         let flag = |b: bool| if b { "1" } else { "0" }.to_string();
         vec![
-            ("rating", self.rating.to_string()),
+            ("ratings", self.ratings.iter().map(u8::to_string).collect()),
             ("rename", flag(self.rename)),
             ("species_folders", flag(self.species_folders)),
         ]
@@ -536,10 +557,17 @@ impl ExtractForm {
         let value = |field: &str| settings.form_value("extract", field);
         self.rename = value("rename") == Some("1");
         self.species_folders = value("species_folders") == Some("1");
-        self.rating = value("rating")
-            .and_then(|r| r.parse().ok())
-            .filter(|&r| r < RATINGS.len())
-            .unwrap_or(0);
+        let digits = value("ratings").unwrap_or_else(|| match value("rating") {
+            Some("1") => "345",
+            Some("2") => "45",
+            Some("3") => "5",
+            _ => "",
+        });
+        self.ratings = digits
+            .bytes()
+            .filter(|r| (b'1'..=b'5').contains(r))
+            .map(|r| r - b'0')
+            .collect();
     }
 
     /// The choice made in 查看媒体, to copy with extract.
@@ -547,12 +575,13 @@ impl ExtractForm {
         &mut self,
         csv: String,
         species: std::collections::BTreeSet<String>,
-        rating: usize,
+        ratings: BTreeSet<u8>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.selected = species;
-        self.rating = rating.min(RATINGS.len() - 1);
+        self.ratings = ratings;
+        self.advanced = false;
         self.set_csv(csv, window, cx);
     }
 
@@ -747,7 +776,7 @@ impl ExtractForm {
     }
 
     fn render_summary(&self, cx: &App) -> Option<Div> {
-        self.filter()?;
+        self.filter(cx)?;
         let tokens = cx.tokens();
         let figure = |value: String, unit: &'static str| {
             h_flex()
@@ -910,6 +939,11 @@ impl ExtractForm {
                 components[top]
             ),
         };
+        if self.advanced {
+            return Some(field(t("保留的文件夹", "Folders to keep"), cx).child(row).child(help_line(
+                t("用表中首条路径示意层级，实际文件由筛选表达式决定。", "The first input path illustrates the levels. The filter determines the actual files."),
+                Tone::Quiet, cx)));
+        }
         let example = top.zip(destination).map(|(top, dir)| {
             let kept = components[top..last].join("/");
             let subdir = if self.unit == Unit::Media && self.species_folders {
@@ -964,7 +998,7 @@ impl Render for ExtractForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let csv = self.csv_path(cx);
-        let output_dir = self.output_dir(csv.as_deref());
+        let output_dir = self.output_dir(csv.as_deref(), cx);
         let table_read = matches!(self.table, TableState::Read(_));
 
         let table_card = card(cx).child(accept_drop(
@@ -995,73 +1029,50 @@ impl Render for ExtractForm {
         ));
 
         let choose_card = table_read.then(|| {
-            let rating = field(t("评分", "Rating"), cx).child(h_flex().child(segmented(
-                "extract-rating",
-                &[t("全部", "All"), "≥ 3", "≥ 4", "5"],
-                self.rating,
-                cx,
-                {
-                    let this = cx.entity().downgrade();
-                    move |index, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.rating = index;
-                            this.refresh(cx);
-                        });
+            let this = cx.entity().downgrade();
+            let rating = rating_picker("extract-rating", &self.ratings, cx, move |ratings, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.ratings = ratings;
+                    this.refresh(cx);
+                });
+            });
+            let mut modes = vec![t("物种与评分", "Species & ratings"), t("高级筛选", "Advanced")];
+            if matches!(&self.table, TableState::Read(table) if table.has_events) {
+                modes.extend([t("按物种选事件", "Events by species"), t("按编号选事件", "Events by ID")]);
+            }
+            let active = match self.unit {
+                Unit::Media => usize::from(self.advanced),
+                Unit::SpeciesEvents => 2,
+                Unit::EventIds => 3,
+            };
+            let this = cx.entity().downgrade();
+            let mode = segmented("extract-unit", &modes, active, cx, move |index, _, cx| {
+                if index == active { return; }
+                let _ = this.update(cx, |this, cx| {
+                    let next = [Unit::Media, Unit::Media, Unit::SpeciesEvents, Unit::EventIds][index];
+                    if this.unit != next {
+                        if this.unit == Unit::Media {
+                            this.media_keep_dirs = this.keep_dirs;
+                            this.keep_dirs = Some(0);
+                        } else if next == Unit::Media {
+                            this.keep_dirs = this.media_keep_dirs;
+                        }
+                        this.selected.clear();
+                        this.ratings.clear();
                     }
-                },
-            )));
-            card(cx)
-                .when(
-                    matches!(&self.table,TableState::Read(t) if t.has_events),
-                    |card| {
-                        card.child(
-                            h_flex().child(
-                                segmented(
-                                    "extract-unit",
-                                    &[
-                                        t("按媒体", "Media"),
-                                        t("按物种选事件", "Events by species"),
-                                        t("按编号选事件", "Events by ID"),
-                                    ],
-                                    self.unit as usize,
-                                    cx,
-                                    {
-                                        let this = cx.entity().downgrade();
-                                        move |index, _, cx| {
-                                            let _ = this.update(cx, |this, cx| {
-                                                let next = [
-                                                    Unit::Media,
-                                                    Unit::SpeciesEvents,
-                                                    Unit::EventIds,
-                                                ][index];
-                                                if this.unit == Unit::Media && next != Unit::Media {
-                                                    this.media_keep_dirs = this.keep_dirs;
-                                                    this.keep_dirs = Some(0);
-                                                } else if this.unit != Unit::Media
-                                                    && next == Unit::Media
-                                                {
-                                                    this.keep_dirs = this.media_keep_dirs;
-                                                }
-                                                this.unit = next;
-                                                this.rating = 0;
-                                                this.selected.clear();
-                                                this.refresh(cx);
-                                            });
-                                        }
-                                    },
-                                )
-                                .min_w(px(390.)),
-                            ),
-                        )
-                    },
-                )
-                .child(
-                    div()
-                        .text_size(tokens.px("text-sm"))
-                        .font_medium()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(t("选择要提取的记录", "Choose the records to extract")),
-                )
+                    this.unit = next;
+                    this.advanced = index == 1;
+                    this.refresh(cx);
+                });
+            });
+            let filters = card(cx).child(h_flex().child(mode));
+            if self.advanced {
+                return filters.child(field(t("筛选表达式", "Filter expression"), cx)
+                    .child(crate::ui::text_input(&self.expression, self.locked, cx))
+                    .child(help_line(t("可用 species、individual、rating、path、event、custom。用 and、or 和括号组合，运行时由 Serval 判断。",
+                    "Combine species, individual, rating, path, event and custom with and, or and parentheses. Serval checks the expression at run time."), Tone::Quiet, cx)));
+            }
+            filters
                 .child(
                     h_flex()
                         .items_start()
@@ -1258,11 +1269,45 @@ fn example_table() -> TagTable {
 }
 
 #[cfg(test)]
-mod event_tests {
+mod tests {
     use super::{ExtractForm, Unit};
     use gpui_kit::TestAppContext;
     use gpui_kit::component::theme::ThemeMode;
     use std::path::Path;
+    #[gpui_kit::test]
+    fn media_filters_keep_disjoint_ratings_and_pass_expressions_as_one_argument(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(ThemeMode::Light, cx);
+        });
+        let (form, cx) = cx.add_window_view(ExtractForm::new);
+        form.update_in(cx, |form, window, cx| {
+            form.set_example(window, cx);
+            form.keep_dirs = Some(0);
+            form.selected = ["Fox".into()].into();
+            form.ratings = [2, 4, 5].into();
+            assert_eq!(
+                form.filter(cx),
+                Some(("advanced", "(sp:Fox) and (r:2-2 or r:4-5)".into()))
+            );
+            form.advanced = true;
+            form.refresh(cx);
+            assert!(form.plan(cx).ready.is_err());
+            let query = "individual:F01 and rating:3-5";
+            form.expression
+                .update(cx, |input, cx| input.set_value(query, window, cx));
+            let plan = form.plan(cx);
+            assert!(plan.ready.is_ok());
+            assert!(
+                plan.args
+                    .windows(4)
+                    .any(|a| a == ["-f", "advanced", "-v", query])
+            );
+        });
+    }
+
     #[gpui_kit::test]
     fn selected_event_copies_and_command_agree(cx: &mut TestAppContext) {
         cx.update(|cx| {

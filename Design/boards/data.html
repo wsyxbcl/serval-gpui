@@ -10,6 +10,9 @@
 <h1 class="board">Working from the user's data</h1>
 <p class="board-note">Rules: <code>spec/data.md</code>. Waxbill reads the input before the run and builds the choices from real values, with counts, and shows what the run will do. This is what the command line cannot do.</p>
 
+<div class="state-note">路径对齐 · 文件类型　<span class="segmented"><span>仅媒体</span><span>仅图片</span><span>仅视频</span><span>仅 XMP</span><span class="on">媒体 + XMP</span></span>　媒体与 XMP 配对整理，单独的 XMP 也会处理。</div>
+
+<div class="state-note">媒体提取 · 高级筛选　<code>individual:F01 and rating:3-5</code>　由 Serval 在运行时计算匹配结果。</div>
 <div class="state" data-state="extract-from-data">
   <div class="state-label">① extract-from-data <code>媒体提取：从表里的真实值中选择，即时显示匹配数量、大小与样例</code></div>
   <div class="window" data-active="extract">
@@ -23,7 +26,7 @@
             <div class="help">14,106 行 · 31 个物种 · 42 个布设 · 2024-03-02 至 2024-06-28</div></div>
         </div>
         <div class="card">
-          <div class="card-title">选择要提取的记录</div>
+          <span class="segmented"><span class="on">物种与评分</span><span>高级筛选</span></span>
           <div class="grid2">
             <div class="values">
               <div class="search">⌕ 搜索物种</div>
@@ -35,9 +38,8 @@
               <div class="item dim">… 另外 26 个</div>
             </div>
             <div>
-              <div class="field"><label>评分</label><span class="segmented"><span class="on">全部</span><span>≥ 3</span><span>≥ 4</span><span>5</span></span></div>
-              <div class="field"><label>布设</label><div class="input"><span class="value">全部 42 个</span><span class="suffix">▾</span></div></div>
-              <div class="field"><label>日期</label><div class="input"><span class="value">2024-03-02 – 2024-06-28</span><span class="suffix">▾</span></div></div>
+              <div class="field"><label>评分（可多选）</label>☐ 1　☑ 2　☐ 3　☐ 4　☑ 5</div>
+              <div class="help">不选则不限评分</div>
             </div>
           </div>
           <div class="summary" style="margin-top:16px"><span><b>1,412</b>个文件</span><span><b>1,500</b>条记录</span><span><b>8.3</b>GB</span><span>来自 18 个布设</span></div>
@@ -145,6 +147,6 @@
 <button>查看写入明细</button></section>
 <p><a href="redaction.html">媒体脱敏 · 画面处理与区域预设</a></p>
 <section class="card" data-state="volunteer-progress"><h2>物种标注进度 · 85 / 120 (70.8%)</h2><p>选择任务文件夹…　刷新进度</p><!-- Keep this task visible if opening a different task fails. --><p>1 个 XMP 读取失败，已从统计中排除</p><p>A03 · 85 / 120 (70.8%)　<button>在 Caracal 中打开</button></p></section>
-<section class="card" data-state="extract-events"><h2>媒体提取</h2><p>按媒体　按物种选事件　按编号选事件</p><p>雪豹 · 3 个事件 · 28 个文件</p></section>
+<section class="card" data-state="extract-events"><h2>媒体提取</h2><p>物种与评分　高级筛选　按物种选事件　按编号选事件</p><p>雪豹 · 3 个事件 · 28 个文件</p></section>
 </body>
 </html>

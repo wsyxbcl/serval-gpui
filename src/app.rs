@@ -154,12 +154,15 @@ impl Waxbill {
                 crate::browse::BrowseEvent::Extract {
                     csv,
                     species,
-                    rating,
+                    ratings,
                 } => {
-                    let (csv, species, rating) =
-                        (csv.to_string_lossy().into_owned(), species.clone(), *rating);
+                    let (csv, species, ratings) = (
+                        csv.to_string_lossy().into_owned(),
+                        species.clone(),
+                        ratings.clone(),
+                    );
                     this.extract.update(cx, |form, cx| {
-                        form.set_selection(csv, species, rating, window, cx)
+                        form.set_selection(csv, species, ratings, window, cx)
                     });
                     this.go(ScreenId::Extract, cx);
                 }

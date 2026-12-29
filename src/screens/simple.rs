@@ -686,17 +686,21 @@ pub static ALIGN: Spec = Spec {
         key: "type",
         label: ("文件类型", "File types"),
         options: &[
-            (("媒体", "Media"), "media"),
-            (("图片", "Images"), "image"),
-            (("视频", "Videos"), "video"),
-            (("XMP", "XMP"), "xmp"),
+            (("仅媒体", "Media only"), "media"),
+            (("仅图片", "Images only"), "image"),
+            (("仅视频", "Videos only"), "video"),
+            (("仅 XMP", "XMP only"), "xmp"),
+            (("媒体 + XMP", "Media + XMP"), "all"),
         ],
     }],
     flags: &[
         FlagSpec {
             key: "move",
             label: ("移动而不是复制", "Move instead of copy"),
-            help: None,
+            help: Some((
+                "选「媒体 + XMP」可配对整理，也会处理单独的 XMP。仅移动媒体会把 XMP 留在原处。",
+                "Media + XMP keeps pairs together and includes orphan XMP files. Moving media alone leaves XMP behind.",
+            )),
             default: false,
         },
         FlagSpec {
@@ -735,7 +739,16 @@ pub static ALIGN: Spec = Spec {
             args.extend(["-o".into(), out.to_string_lossy().into()]);
         }
         args.extend(v.path_arg("dir"));
-        (args, Ok(files_line(v.count("dir"), false)))
+        let found = v.count("dir");
+        let summary = match (v.choice("type"), found) {
+            (_, None) => String::new(),
+            ("image", Some(f)) => format!("{} {}", count(f.images), t("张图片", "images")),
+            ("video", Some(f)) => format!("{} {}", count(f.videos), t("个视频", "videos")),
+            ("xmp", _) => files_line(found, true),
+            ("all", _) => format!("{} · {}", files_line(found, false), files_line(found, true)),
+            _ => files_line(found, false),
+        };
+        (args, Ok(summary))
     },
 };
 

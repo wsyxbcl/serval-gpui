@@ -9,7 +9,7 @@ pub(crate) mod review;
 use crate::i18n::{Language, count, language, t};
 use crate::output;
 use crate::repair::TableCheck;
-use crate::screens::form::{Tone, accept_drop, card, field, help_line, segmented};
+use crate::screens::form::{Tone, accept_drop, card, field, help_line, rating_picker};
 use crate::table::{Csv, date_of, detect_level};
 use crate::theme::TokensExt;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -23,9 +23,6 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const LISTED: usize = 10;
-/// Rating choices, as in extract: all, ≥ 3, ≥ 4, 5.
-const RATINGS: [&[u8]; 4] = [&[], &[3, 4, 5], &[4, 5], &[5]];
-
 /// What the shell does for this screen.
 pub enum BrowseEvent {
     /// Open the table in XMP 更新, writing the whole table.
@@ -34,7 +31,7 @@ pub enum BrowseEvent {
     Extract {
         csv: PathBuf,
         species: BTreeSet<String>,
-        rating: usize,
+        ratings: BTreeSet<u8>,
     },
 }
 
@@ -57,7 +54,7 @@ pub struct Browse {
     table: Option<Result<Csv, String>>,
     records: Records,
     species: BTreeSet<String>,
-    rating: usize,
+    ratings: BTreeSet<u8>,
     show_all: bool,
     review: Review,
     /// The chosen rows saved for Caracal, and how many files they are; or why they could not be saved.
@@ -82,7 +79,7 @@ impl Browse {
             table: None,
             records: Records { all: Vec::new() },
             species: BTreeSet::new(),
-            rating: 0,
+            ratings: BTreeSet::new(),
             show_all: false,
             review: Review::None,
             caracal: None,
@@ -125,13 +122,13 @@ impl Browse {
     fn filters(&self) -> Filters {
         Filters {
             species: self.species.clone(),
-            ratings: RATINGS[self.rating].iter().copied().collect(),
+            ratings: self.ratings.clone(),
             ..Default::default()
         }
     }
 
     fn chosen(&self) -> Vec<usize> {
-        if self.species.is_empty() && self.rating == 0 {
+        if self.species.is_empty() && self.ratings.is_empty() {
             return Vec::new();
         }
         self.records.filter(&self.filters())
@@ -338,20 +335,14 @@ impl Browse {
             );
         }
         let this = cx.entity().downgrade();
-        let rating = segmented(
-            "browse-rating",
-            &[t("全部", "All"), "≥ 3", "≥ 4", "5"],
-            self.rating,
-            cx,
-            move |index, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.rating = index;
-                    this.review = Review::None;
-                    this.caracal = None;
-                    cx.notify();
-                });
-            },
-        );
+        let rating = rating_picker("browse-rating", &self.ratings, cx, move |ratings, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.ratings = ratings;
+                this.review = Review::None;
+                this.caracal = None;
+                cx.notify();
+            });
+        });
         let chosen = self.chosen();
         let videos = chosen
             .iter()
@@ -409,11 +400,7 @@ impl Browse {
                             )
                             .child(list),
                     )
-                    .child(
-                        field(t("评分", "Rating"), cx)
-                            .w(px(240.))
-                            .child(h_flex().child(rating)),
-                    ),
+                    .child(rating.w(px(240.))),
             )
             .child(help_line(
                 if chosen.is_empty() {
@@ -709,10 +696,10 @@ impl Render for Browse {
                         cx,
                     )))
                     .child({
-                        let (csv, species, rating) = (path.clone(), self.species.clone(), self.rating);
+                        let (csv, species, ratings) = (path.clone(), self.species.clone(), self.ratings.clone());
                         Button::new("to-extract").outline().compact().label(t("用媒体提取复制", "Copy them instead")).on_click(
                             cx.listener(move |_, _, _, cx| {
-                                cx.emit(BrowseEvent::Extract { csv: csv.clone(), species: species.clone(), rating })
+                                cx.emit(BrowseEvent::Extract { csv: csv.clone(), species: species.clone(), ratings: ratings.clone() })
                             }),
                         )
                     }),

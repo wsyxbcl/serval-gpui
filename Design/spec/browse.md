@@ -25,8 +25,7 @@ The table is the working document; the XMP files are updated deliberately, with 
 
 - **Table**: a tags.csv from 标签读取. One quiet line: rows,
   files, species, date range. The table is remembered.
-- **Choice** (挑选, its own card): species as checkboxes with counts (faceted under the rating), rating as a
-  segmented control (全部 / ≥ 3 / ≥ 4 / 5, as in 媒体提取). 反选 and 清空 above the list, so leaving out a tag
+- **Choice** (挑选, its own card): species as checkboxes with counts (faceted under the rating), ratings 1–5 as independent checkboxes, as in 媒体提取. No rating selected allows every rating. 反选 and 清空 above the list, so leaving out a tag
   (Blank, say) is two clicks. The line below says how many files (and videos) are
   chosen. It feeds both the review folder and Caracal; 应用表格到文件 takes the whole table.
 - **Three ways out**, one card each, no run bar:

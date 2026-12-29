@@ -217,6 +217,38 @@ pub fn segmented(
     crate::ui::segmented(id, options, selected, false, cx, on_select)
 }
 
+pub fn rating_picker(
+    id: &'static str,
+    chosen: &std::collections::BTreeSet<u8>,
+    cx: &App,
+    on_change: impl Fn(std::collections::BTreeSet<u8>, &mut App) + Clone + 'static,
+) -> Div {
+    let mut row = h_flex().gap(cx.tokens().px("space-3")).flex_wrap();
+    for rating in 1..=5 {
+        let mut next = chosen.clone();
+        let selected = next.remove(&rating);
+        if !selected {
+            next.insert(rating);
+        }
+        let change = on_change.clone();
+        row = row.child(crate::ui::checkbox(
+            (id, rating as usize),
+            rating.to_string(),
+            selected,
+            false,
+            cx,
+            move |_, _, cx| change(next.clone(), cx),
+        ));
+    }
+    field(t("评分（可多选）", "Ratings (select any)"), cx)
+        .child(row)
+        .child(help_line(
+            t("不选则不限评分", "Leave empty for all ratings"),
+            Tone::Quiet,
+            cx,
+        ))
+}
+
 /// The path level picker (questions.md §2): the sample path as segments; every folder can be chosen, the file
 /// cannot. `detected` is marked "自动识别".
 pub fn level_picker<V: 'static>(
