@@ -17,6 +17,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 /// Chinese and English.
@@ -79,6 +83,7 @@ pub struct Values<'a> {
     choices: HashMap<&'static str, &'static str>,
     counts: &'a HashMap<&'static str, FolderCount>,
     pub output_dir: Option<PathBuf>,
+    valid: &'a HashMap<&'static str, bool>,
     supports_incremental_init: bool,
 }
 
@@ -108,18 +113,14 @@ impl Values<'_> {
         match self.path(spec.key) {
             None if spec.optional => Ok(()),
             None => Err(format!("{}{}", t("选择", "choose "), tr(spec.label))),
-            Some(path) => match spec.kind {
-                PathKind::Folder if !path.is_dir() => Err(format!(
+            Some(_) => match self.valid.get(spec.key) {
+                None => Err(t("正在检查路径…", "Checking path…").into()),
+                Some(false) => Err(format!(
                     "{}{}",
                     tr(spec.label),
                     t("不存在", " does not exist")
                 )),
-                PathKind::File(_) if !path.is_file() => Err(format!(
-                    "{}{}",
-                    tr(spec.label),
-                    t("不存在", " does not exist")
-                )),
-                _ => Ok(()),
+                Some(true) => Ok(()),
             },
         }
     }
@@ -135,7 +136,8 @@ pub struct SimpleForm {
     // Older Serval builds always produce the table. Keep the saved choice
     // separate so switching programs does not overwrite it.
     pub supports_incremental_init: bool,
-    generation: usize,
+    valid: HashMap<&'static str, bool>,
+    scans: HashMap<&'static str, Arc<AtomicBool>>,
     /// Its command is running: the inputs are disabled (the app also blocks the mouse).
     pub locked: bool,
     _subscriptions: Vec<Subscription>,
@@ -171,7 +173,8 @@ impl SimpleForm {
             counts: HashMap::new(),
             custom_output: None,
             supports_incremental_init: true,
-            generation: 0,
+            valid: HashMap::new(),
+            scans: HashMap::new(),
             locked: false,
             _subscriptions: subscriptions,
         }
@@ -188,7 +191,9 @@ impl SimpleForm {
     fn path(&self, key: &str, cx: &App) -> Option<PathBuf> {
         let value = self.inputs.get(key)?.read(cx).value();
         let value = value.trim();
-        (!value.is_empty()).then(|| PathBuf::from(value))
+        (!value.is_empty())
+            .then(|| std::path::absolute(value).ok())
+            .flatten()
     }
 
     pub fn set_path(
@@ -206,34 +211,75 @@ impl SimpleForm {
 
     /// Count a folder input a moment after typing stops.
     fn path_changed(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        if let Some(stop) = self.scans.remove(key) {
+            stop.store(true, Ordering::Relaxed);
+        }
         self.counts.remove(key);
+        self.valid.remove(key);
         cx.notify();
-        let is_folder = self
+        let Some(path) = self.path(key, cx) else {
+            return;
+        };
+        let folder = self
             .spec
             .paths
             .iter()
             .any(|p| p.key == key && p.kind == PathKind::Folder);
-        let Some(path) = self.path(key, cx).filter(|p| is_folder && p.is_dir()) else {
-            return;
-        };
-        self.generation += 1;
-        let generation = self.generation;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.scans.insert(key, stop.clone());
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let (path, valid) = cx
+                .background_executor()
+                .spawn(async move {
+                    let valid = if folder {
+                        path.is_dir()
+                    } else {
+                        path.is_file()
+                    };
+                    (path, valid)
+                })
+                .await;
+            if stop.load(Ordering::Relaxed)
+                || this
+                    .update(cx, |this, cx| {
+                        this.valid.insert(key, valid);
+                        cx.notify();
+                    })
+                    .is_err()
+                || !valid
+                || !folder
+            {
+                return;
+            }
+            let worker_stop = stop.clone();
             let counted = cx
                 .background_executor()
-                .spawn(async move { count_folder(&path) })
+                .spawn(async move { count_folder(&path, &worker_stop) })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation == generation {
+            if !stop.load(Ordering::Relaxed) {
+                let _ = this.update(cx, |this, cx| {
                     this.counts.insert(key, counted);
                     cx.notify();
-                }
-            });
+                });
+            }
         })
         .detach();
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        if locked {
+            for stop in self.scans.values() {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+        cx.notify();
     }
 
     fn output_name(&self) -> Option<&'static str> {
@@ -267,6 +313,7 @@ impl SimpleForm {
                 .map(|c| (c.key, c.options[self.choices[c.key]].1))
                 .collect(),
             counts: &self.counts,
+            valid: &self.valid,
             supports_incremental_init: self.supports_incremental_init,
             output_dir: self.output_dir(cx),
         };
@@ -284,7 +331,6 @@ impl SimpleForm {
                 .paths
                 .first()
                 .and_then(|p| self.path(p.key, cx))
-                .and_then(|p| p.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf))
                 .unwrap_or_else(std::env::temp_dir)
         };
         Plan {
@@ -340,12 +386,8 @@ impl SimpleForm {
         {
             return Some(help_line(tr(help), Tone::Quiet, cx));
         }
-        let path = self.path(spec.key, cx)?;
-        let missing = match spec.kind {
-            PathKind::Folder => !path.is_dir(),
-            PathKind::File(_) => !path.is_file(),
-        };
-        if missing {
+        self.path(spec.key, cx)?;
+        if !*self.valid.get(spec.key)? {
             return Some(help_line(
                 t("找不到这个位置", "This location does not exist"),
                 Tone::Danger,

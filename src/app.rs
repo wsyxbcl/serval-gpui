@@ -660,7 +660,17 @@ impl Waxbill {
             .filter(|last| last.outcome == Outcome::Stopped && last.form_command == form_command)
             .and_then(|last| last.created_output.clone())
             .or_else(|| crate::run_dialogs::created_output(&plan.args));
-        let mut run = match Running::start(&program, &args, &plan.cwd) {
+        // Output directories might not exist yet. Never rebase CSV-relative extraction
+        // or XMP writes on a different directory if the source has disappeared.
+        let cwd = match &form {
+            Form::Observe(_) | Form::Simple(_) | Form::Capture(_) | Form::Translate(_) => plan
+                .cwd
+                .ancestors()
+                .find(|dir| dir.is_dir())
+                .unwrap_or(&plan.cwd),
+            _ => &plan.cwd,
+        };
+        let mut run = match Running::start(&program, &args, cwd) {
             Ok(process) => Run::new(command, process),
             Err(err) => Run::failed_to_start(command, format!("{}: {err}", program.display())),
         };

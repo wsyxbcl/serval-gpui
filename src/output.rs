@@ -17,7 +17,6 @@ pub fn default_root(input: &Path) -> PathBuf {
     let name = if input
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
-        || input.is_file()
     {
         input.file_stem()
     } else {
@@ -42,12 +41,11 @@ pub fn destination(input: Option<&Path>, command: &str, custom: Option<&Path>) -
         .or_else(|| input.map(|path| command_dir(&default_root(path), command)))
 }
 
-/// Keep logs in the same working directory even as the output preview changes.
+/// Candidate for job logs. Probe the filesystem only when launching the command.
 pub fn working_dir(input: Option<&Path>, custom: Option<&Path>) -> PathBuf {
     custom
         .map(Path::to_path_buf)
         .or_else(|| input.map(default_root))
-        .and_then(|root| root.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf))
         .unwrap_or_else(std::env::temp_dir)
 }
 

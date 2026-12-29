@@ -55,14 +55,21 @@ const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png"];
 const VIDEO_EXTENSIONS: &[&str] = &["avi", "mp4", "mov"];
 
 /// Count media and sidecars under `dir`, skipping Serval's own output folders (as Serval does).
-pub fn count_folder(dir: &Path) -> FolderCount {
+pub fn count_folder(dir: &Path, stop: &std::sync::atomic::AtomicBool) -> FolderCount {
+    use std::sync::atomic::Ordering;
     let mut count = FolderCount::default();
     let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
+            if stop.load(Ordering::Relaxed) {
+                return count;
+            }
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_lowercase();
             if entry.file_type().is_ok_and(|t| t.is_dir()) {

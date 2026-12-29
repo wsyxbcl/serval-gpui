@@ -15,6 +15,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 /// What Waxbill found in the input folder.
@@ -41,7 +45,7 @@ pub struct ObserveForm {
     debug: bool,
     /// Species whose individual IDs win in images with several species (`--id-species`), remembered per folder.
     id_species: Vec<String>,
-    count_generation: usize,
+    cancel: Arc<AtomicBool>,
     /// Its command is running: the inputs are disabled (the app also blocks the mouse).
     pub locked: bool,
     pub supports_files_from: bool,
@@ -74,7 +78,7 @@ impl ObserveForm {
             advanced: false,
             debug: false,
             id_species: Vec::new(),
-            count_generation: 0,
+            cancel: Arc::default(),
             locked: false,
             supports_files_from: false,
             _subscriptions: vec![subscription],
@@ -93,7 +97,7 @@ impl ObserveForm {
             input.set_value(path.to_string(), window, cx)
         });
         self.found = Found::Counted(found);
-        self.count_generation += 1; // no count runs for the example path
+        self.cancel.store(true, Ordering::Relaxed);
         cx.notify();
     }
 
@@ -161,8 +165,9 @@ impl ObserveForm {
                 })
             })
             .unwrap_or_default();
-        self.count_generation += 1;
-        let generation = self.count_generation;
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::default();
+        let stop = self.cancel.clone();
         let Some(path) = self.input_path(cx) else {
             self.found = Found::Nothing;
             cx.notify();
@@ -174,17 +179,15 @@ impl ObserveForm {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
-            if !this
-                .update(cx, |this, _| this.count_generation == generation)
-                .unwrap_or(false)
-            {
+            if stop.load(Ordering::Relaxed) {
                 return;
             }
+            let worker_stop = stop.clone();
             let found = cx
                 .background_executor()
                 .spawn(async move {
                     if path.is_dir() {
-                        Found::Counted(count_folder(&path))
+                        Found::Counted(count_folder(&path, &worker_stop))
                     } else if csv_extension(&path) {
                         preview_list(&path).unwrap_or_else(Found::Invalid)
                     } else {
@@ -193,13 +196,24 @@ impl ObserveForm {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.count_generation == generation {
+                if !stop.load(Ordering::Relaxed) {
                     this.found = found;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        if locked {
+            self.cancel.store(true, Ordering::Relaxed);
+            if self.found == Found::Counting {
+                self.found = Found::Nothing;
+            }
+        }
+        cx.notify();
     }
 
     fn choose_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {

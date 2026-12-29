@@ -142,7 +142,7 @@ impl ScreenId {
 /// thing still missing.
 pub struct Plan {
     pub args: Vec<String>,
-    /// Where Serval runs: the output root, or its nearest existing parent (run.md §5).
+    /// Working directory. For generated output folders the launcher finds the nearest existing parent.
     pub cwd: std::path::PathBuf,
     pub ready: Result<String, String>,
 }
@@ -238,10 +238,10 @@ impl Form {
                 }
                 cx.notify();
             }),
-            Form::Observe(form) => lock!(form),
+            Form::Observe(form) => form.update(cx, |form, cx| form.set_locked(locked, cx)),
             Form::Capture(form) => lock!(form),
             Form::Extract(form) => form.update(cx, |form, cx| form.set_locked(locked, cx)),
-            Form::Simple(form) => lock!(form),
+            Form::Simple(form) => form.update(cx, |form, cx| form.set_locked(locked, cx)),
             Form::Translate(form) => lock!(form),
             Form::Update(form) => lock!(form),
         }
