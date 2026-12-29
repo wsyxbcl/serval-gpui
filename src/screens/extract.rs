@@ -1014,6 +1014,11 @@ impl Render for ExtractForm {
                         ),
                 )
                 .child(self.table_line(cx))
+                .when(matches!(&self.table, TableState::Read(t) if t.relative_paths), |f| {
+                    f.child(help_line(t("表中含相对路径。复制命令后，请在标签表所在的文件夹运行。",
+                        "This table uses relative paths. Run the copied command from the table’s folder.").to_owned(),
+                        Tone::Quiet,cx))
+                })
                 .child(self.csv_check.clone()),
             &self.csv,
             cx,

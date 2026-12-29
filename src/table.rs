@@ -24,6 +24,7 @@ pub struct Record {
 pub struct TagTable {
     pub records: Vec<Record>,
     pub has_events: bool,
+    pub relative_paths: bool,
     pub level: Option<usize>,
     pub deployments: usize,
     pub dates: Option<(i64, i64)>,
@@ -189,7 +190,10 @@ impl TagTable {
         let times = records.iter().filter_map(|r| r.time);
         let dates = times.clone().min().zip(times.max());
         let mut names = HashSet::new();
+        let mut relative_paths = false;
         for row in &records {
+            relative_paths =
+                relative_paths || (!row.path.is_empty() && Path::new(&row.path).is_relative());
             if !row.species.is_empty() && !names.contains(&row.species) {
                 names.insert(row.species.clone());
             }
@@ -197,6 +201,7 @@ impl TagTable {
         Self {
             records,
             has_events,
+            relative_paths,
             level,
             dates,
             species: names,
@@ -230,7 +235,7 @@ pub struct PathLevels {
     pub selected: Option<usize>,
     pub sample: String,
     pub mixed_depths: bool,
-    paths: Vec<String>,
+    paths: Vec<(String, usize)>,
 }
 
 impl PathLevels {
@@ -239,6 +244,24 @@ impl PathLevels {
             .levels
             .iter()
             .find(|level| Some(level.index) == self.selected)
+    }
+}
+
+// Keep the first example per parent in input order, weighted by the original row count.
+#[derive(Default)]
+struct Parents {
+    indices: std::collections::HashMap<String, usize>,
+    paths: Vec<(String, usize)>,
+}
+impl Parents {
+    fn add(&mut self, path: &str) {
+        let parent = path.rsplit_once(['/', '\\']).map_or("", |(dir, _)| dir);
+        if let Some(&i) = self.indices.get(parent) {
+            self.paths[i].1 += 1;
+        } else {
+            self.indices.insert(parent.to_owned(), self.paths.len());
+            self.paths.push((path.to_owned(), 1));
+        }
     }
 }
 
@@ -257,7 +280,7 @@ impl CaptureTable {
             return Err("no path column".into());
         }
         let status = column("read_status");
-        let mut paths = Vec::new();
+        let mut paths = Parents::default();
         let mut deployments = BTreeMap::new();
         let mut rows = 0;
         let mut row = csv::StringRecord::new();
@@ -275,13 +298,13 @@ impl CaptureTable {
                 && deployments.is_empty()
                 && let Some(value) = path.and_then(|i| row.get(i)).filter(|s| !s.is_empty())
             {
-                paths.push(value.to_owned());
+                paths.add(value);
             }
         }
         // An empty deploymentID column falls back to paths. Once any ID is
         // supplied, Serval skips missing IDs instead of mixing the two sources.
         if !camtrap_dp && deployments.is_empty() {
-            return Ok(Self::from_paths(paths, rows));
+            return Ok(Self::from_parents(paths.paths, rows));
         }
         Ok(Self {
             rows,
@@ -293,17 +316,26 @@ impl CaptureTable {
     }
 
     pub fn from_paths(paths: Vec<String>, rows: usize) -> Self {
-        let candidates = deployment::analyze(&paths);
+        let mut parents = Parents::default();
+        for path in paths {
+            parents.add(&path);
+        }
+        Self::from_parents(parents.paths, rows)
+    }
+
+    fn from_parents(paths: Vec<(String, usize)>, rows: usize) -> Self {
+        let candidates = deployment::analyze(paths.iter().map(|(path, _)| path));
         // The picker must expose every selectable level even if the first row is shallow.
         let depth = |path: &String| path.matches(['/', '\\']).count().saturating_sub(1);
         let max_depth = candidates.levels.len();
         let sample = paths
             .iter()
+            .map(|(path, _)| path)
             .find(|path| depth(path) == max_depth)
             .cloned()
             .unwrap_or_default();
         let mixed_depths =
-            candidates.suggested.is_none() && paths.iter().any(|path| depth(path) < max_depth);
+            candidates.suggested.is_none() && paths.iter().any(|(path, _)| depth(path) < max_depth);
         let suggested = candidates.suggested;
         let mut table = Self {
             rows,
@@ -337,10 +369,10 @@ impl CaptureTable {
         paths.selected = Some(index);
         let mut counts = BTreeMap::new();
         self.skipped = self.rows;
-        for path in &paths.paths {
+        for (path, weight) in &paths.paths {
             if let Some(resolved) = level.resolve(path) {
-                *counts.entry(resolved.label).or_default() += 1;
-                self.skipped -= 1;
+                *counts.entry(resolved.label).or_default() += weight;
+                self.skipped -= weight;
             }
         }
         self.deployments = counts.into_iter().map(|(s, n)| (s.to_owned(), n)).collect();
@@ -419,7 +451,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 /// A reading error, said plainly when the table is not UTF-8 (the check below the field offers a repaired copy).
-fn read_error(err: csv::Error) -> String {
+pub(crate) fn read_error(err: csv::Error) -> String {
     match err.kind() {
         csv::ErrorKind::Utf8 { .. } => {
             crate::i18n::t("表格不是 UTF-8 编码", "the table is not UTF-8").to_string()
@@ -505,13 +537,14 @@ mod tests {
 
     #[test]
     fn capture_exposes_deeper_folders_and_skips_short_rows() {
-        let mut table = preview("\"\u{feff}path\"\norphan.jpg\ndata/Q1/A001/a.jpg\n");
+        let mut table =
+            preview("\"\u{feff}path\"\norphan.jpg\ndata/Q1/A001/a.jpg\ndata/Q1/A001/b.jpg\n");
         let levels = table.paths.as_ref().unwrap();
         assert_eq!(levels.selected, None);
         assert_eq!(levels.sample, "data/Q1/A001/a.jpg");
         table.select(2);
         assert_eq!(table.skipped, 1);
-        assert_eq!(table.deployments["A001"], 1);
+        assert_eq!(table.deployments["A001"], 2);
     }
 
     #[test]

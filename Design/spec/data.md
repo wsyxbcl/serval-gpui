@@ -55,7 +55,8 @@ rows are not built yet.
   background. Allow running once counts are ready and cancel obsolete size estimates.
   Long lists only render visible rows. Reset the search when switching tables or search domains.
   Resolve relative input paths from the CSV folder for both sizing and execution. Changing the
-  output destination must not change which media are copied. Count one copy per path and
+  output destination must not change which media are copied. For relative paths, tell users to run
+  the copied command from the CSV directory. Count one copy per path and
   sanitised species folder when grouping by species. Include each copy in the size estimate.
 - Keep preview work and filesystem probes out of render and plan. Check CSV encoding and delimiters
   without collecting all rows. Capture counts paths per parent with row weights. Cancel outdated

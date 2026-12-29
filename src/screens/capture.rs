@@ -87,7 +87,9 @@ impl CaptureForm {
     fn csv_path(&self, cx: &App) -> Option<PathBuf> {
         let value = self.csv.read(cx).value();
         let value = value.trim();
-        (!value.is_empty()).then(|| PathBuf::from(value))
+        (!value.is_empty())
+            .then(|| std::path::absolute(value).ok())
+            .flatten()
     }
 
     fn gap_minutes(&self, cx: &App) -> Option<i64> {
@@ -110,7 +112,7 @@ impl CaptureForm {
     fn csv_changed(&mut self, cx: &mut Context<Self>) {
         self.read_generation += 1;
         let generation = self.read_generation;
-        let Some(path) = self.csv_path(cx).filter(|p| p.is_file()) else {
+        let Some(path) = self.csv_path(cx) else {
             self.table = TableState::Nothing;
             cx.notify();
             return;
@@ -215,9 +217,6 @@ impl CaptureForm {
         }
         let ready = match (&csv, &self.table) {
             (None, _) => Err(t("选择标签表", "choose the tags table").to_string()),
-            (Some(path), TableState::Nothing) if !path.is_file() => {
-                Err(t("找不到这个表格", "the table does not exist").to_string())
-            }
             (_, TableState::Reading | TableState::Nothing) => {
                 Err(t("正在读取表格…", "reading the table…").to_string())
             }
@@ -311,21 +310,14 @@ impl CaptureForm {
 
     fn table_line(&self, cx: &App) -> Option<Div> {
         Some(match &self.table {
-            TableState::Nothing => match self.csv_path(cx) {
-                Some(path) if !path.is_file() => help_line(
-                    t("找不到这个表格", "This table does not exist"),
-                    Tone::Danger,
-                    cx,
+            TableState::Nothing => help_line(
+                t(
+                    "也可选择 Camtrap DP 的 observations.csv",
+                    "A Camtrap DP observations.csv works too",
                 ),
-                _ => help_line(
-                    t(
-                        "也可选择 Camtrap DP 的 observations.csv",
-                        "A Camtrap DP observations.csv works too",
-                    ),
-                    Tone::Quiet,
-                    cx,
-                ),
-            },
+                Tone::Quiet,
+                cx,
+            ),
             TableState::Reading => help_line(t("正在读取…", "Reading…"), Tone::Quiet, cx),
             TableState::Failed(err) => help_line(
                 format!("{} {err}", t("无法读取：", "Cannot read:")),

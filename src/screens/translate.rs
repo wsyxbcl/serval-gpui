@@ -35,15 +35,44 @@ impl Coverage {
     }
 }
 
-pub fn coverage(table: &Csv, taglist: &Csv, from: &str, to: &str) -> Coverage {
-    let species_column = table.column("species");
-    let mut species: BTreeMap<&str, usize> = BTreeMap::new();
-    for row in &table.rows {
-        let name = table.cell(row, species_column);
-        if !name.is_empty() {
-            *species.entry(name).or_default() += 1;
+#[derive(Default)]
+struct Species {
+    rows: usize,
+    counts: BTreeMap<String, usize>,
+}
+
+impl Species {
+    fn read(path: &Path) -> Result<Self, String> {
+        use crate::table::read_error;
+        let mut reader = csv::ReaderBuilder::new()
+            .flexible(true)
+            .from_path(path)
+            .map_err(read_error)?;
+        let column = reader
+            .headers()
+            .map_err(read_error)?
+            .iter()
+            .position(|s| s.trim_start_matches('\u{feff}').trim() == "species")
+            .ok_or_else(|| t("表中没有 species 列", "Missing species column").to_string())?;
+        let mut row = csv::StringRecord::new();
+        let mut table = Self::default();
+        while reader.read_record(&mut row).map_err(read_error)? {
+            table.rows += 1;
+            let name = row.get(column).unwrap_or_default().trim();
+            if !name.is_empty() {
+                if let Some(n) = table.counts.get_mut(name) {
+                    *n += 1;
+                } else {
+                    table.counts.insert(name.to_owned(), 1);
+                }
+            }
         }
+        Ok(table)
     }
+}
+
+fn coverage(table: &Species, taglist: &Csv, from: &str, to: &str) -> Coverage {
+    let species = &table.counts;
     let (from_column, to_column) = (taglist.column(from), taglist.column(to));
     let mut translations: HashMap<&str, &str> = HashMap::new();
     let mut repeated = Vec::new();
@@ -66,9 +95,9 @@ pub fn coverage(table: &Csv, taglist: &Csv, from: &str, to: &str) -> Coverage {
         ..Default::default()
     };
     for (name, rows) in species {
-        match translations.get(name) {
-            None => coverage.missing.push((name.to_string(), rows)),
-            Some(&"") => coverage.untranslated.push((name.to_string(), rows)),
+        match translations.get(name.as_str()) {
+            None => coverage.missing.push((name.clone(), *rows)),
+            Some(&"") => coverage.untranslated.push((name.clone(), *rows)),
             Some(_) => {}
         }
     }
@@ -77,7 +106,7 @@ pub fn coverage(table: &Csv, taglist: &Csv, from: &str, to: &str) -> Coverage {
 
 enum Files {
     Nothing,
-    Read(Box<Csv>, Box<Csv>),
+    Read(Species, Box<Csv>),
     Failed(String),
 }
 
@@ -86,6 +115,8 @@ pub struct TranslateForm {
     taglist: Entity<InputState>,
     checks: [Entity<TableCheck>; 2],
     files: Files,
+    loading: Option<Task<()>>,
+    coverage: Option<Coverage>,
     from: Option<String>,
     to: Option<String>,
     custom_output: Option<PathBuf>,
@@ -124,6 +155,8 @@ impl TranslateForm {
             table,
             taglist,
             files: Files::Nothing,
+            loading: None,
+            coverage: None,
             from: None,
             to: None,
             custom_output: None,
@@ -135,50 +168,58 @@ impl TranslateForm {
     fn path(input: &Entity<InputState>, cx: &App) -> Option<PathBuf> {
         let value = input.read(cx).value();
         let value = value.trim();
-        (!value.is_empty()).then(|| PathBuf::from(value))
+        (!value.is_empty())
+            .then(|| std::path::absolute(value).ok())
+            .flatten()
     }
 
-    /// Read both files (small: a tags table and a taglist) and pick default columns.
     fn check(&mut self, cx: &mut Context<Self>) {
+        self.loading = None;
+        self.files = Files::Nothing;
+        self.coverage = None;
+        cx.notify();
         let (Some(table), Some(taglist)) =
             (Self::path(&self.table, cx), Self::path(&self.taglist, cx))
         else {
-            self.files = Files::Nothing;
-            cx.notify();
             return;
         };
-        if !table.is_file() || !taglist.is_file() {
-            self.files = Files::Nothing;
-            cx.notify();
-            return;
-        }
-        self.files = match (Csv::read(&table), Csv::read(&taglist)) {
-            (Ok(table), Ok(taglist)) => {
-                let has = |name: &Option<String>| {
-                    name.as_ref().is_some_and(|n| taglist.header.contains(n))
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            let files = cx
+                .background_executor()
+                .spawn(async move { Ok((Species::read(&table)?, Csv::read(&taglist)?)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = None;
+                this.files = match files {
+                    Ok((table, taglist)) => {
+                        let has = |name: &Option<String>| {
+                            name.as_ref().is_some_and(|n| taglist.header.contains(n))
+                        };
+                        if !has(&this.from) {
+                            this.from = ["tag"]
+                                .iter()
+                                .map(|s| s.to_string())
+                                .find(|s| taglist.header.contains(s))
+                                .or_else(|| taglist.header.first().cloned());
+                        }
+                        if !has(&this.to) {
+                            this.to = ["tagCN"]
+                                .iter()
+                                .map(|s| s.to_string())
+                                .find(|s| taglist.header.contains(s))
+                                .or_else(|| taglist.header.get(1).cloned());
+                        }
+                        Files::Read(table, Box::new(taglist))
+                    }
+                    Err(err) => Files::Failed(err),
                 };
-                if !has(&self.from) {
-                    self.from = ["tag"]
-                        .iter()
-                        .map(|s| s.to_string())
-                        .find(|s| taglist.header.contains(s))
-                        .or_else(|| taglist.header.first().cloned());
-                }
-                if !has(&self.to) {
-                    self.to = ["tagCN"]
-                        .iter()
-                        .map(|s| s.to_string())
-                        .find(|s| taglist.header.contains(s))
-                        .or_else(|| taglist.header.get(1).cloned());
-                }
-                Files::Read(Box::new(table), Box::new(taglist))
-            }
-            (Err(err), _) | (_, Err(err)) => Files::Failed(err),
-        };
-        cx.notify();
+                this.coverage = this.calculate_coverage();
+                cx.notify();
+            });
+        }));
     }
 
-    fn coverage(&self) -> Option<Coverage> {
+    fn calculate_coverage(&self) -> Option<Coverage> {
         let Files::Read(table, taglist) = &self.files else {
             return None;
         };
@@ -211,13 +252,14 @@ impl TranslateForm {
                 table.to_string_lossy().into(),
             ]);
         }
-        let coverage = self.coverage();
+        let coverage = self.coverage.as_ref();
         let ready = match (&table, &taglist, &self.files) {
             (None, _, _) => Err(t("选择要替换的表", "choose the table to translate").to_string()),
             (_, None, _) => Err(t("选择物种名录", "choose the species list").to_string()),
             (_, _, Files::Failed(err)) => {
                 Err(format!("{} {err}", t("表格无法读取：", "cannot read:")))
             }
+            _ if self.loading.is_some() => Err(t("正在读取…", "Reading…").into()),
             (_, _, Files::Nothing) => Err(t("表格不存在", "a table does not exist").to_string()),
             _ if self.from == self.to => {
                 Err(t("选择两个不同的列", "choose two different columns").to_string())
@@ -315,6 +357,7 @@ impl TranslateForm {
                         } else {
                             this.to = Some(name.clone());
                         }
+                        this.coverage = this.calculate_coverage();
                         cx.notify();
                     })),
             );
@@ -323,7 +366,7 @@ impl TranslateForm {
     }
 
     fn coverage_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let coverage = self.coverage()?;
+        let coverage = self.coverage.as_ref()?;
         let tokens = cx.tokens().clone();
         if coverage.ok() {
             return Some(help_line(
@@ -476,7 +519,7 @@ impl Render for TranslateForm {
                     )
             };
         let read = match &self.files {
-            Files::Read(table, taglist) => Some((table.rows.len(), taglist.rows.len())),
+            Files::Read(table, taglist) => Some((table.rows, taglist.rows.len())),
             _ => None,
         };
         let mut files = card(cx)
@@ -571,16 +614,14 @@ mod tests {
                 .map(|r| r.iter().map(|s| s.to_string()).collect())
                 .collect(),
         };
-        let table = csv(
-            &["path", "species"],
-            &[
-                &["a", "Fox"],
-                &["b", "Fox"],
-                &["c", "Wolf"],
-                &["d", "Pika"],
-                &["e", ""],
-            ],
-        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tags.csv");
+        std::fs::write(
+            &path,
+            "\u{feff}path,species\na,Fox\nb,Fox\nc,Wolf\nd,Pika\ne,\n",
+        )
+        .unwrap();
+        let table = super::Species::read(&path).unwrap();
         let taglist = csv(
             &["tag", "tagCN"],
             &[
