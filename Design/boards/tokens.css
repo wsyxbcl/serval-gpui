@@ -20,8 +20,8 @@
 
   /* Text */
   --foreground: #18181b;
-  --muted-foreground: #6b7280;
-  --subtle-foreground: #9ca3af;   /* placeholders, disabled */
+  --muted-foreground: #63636b;
+  --subtle-foreground: #8a8a93;   /* placeholders, disabled */
 
   /* Lines and fills */
   --border: #e4e4e7;
@@ -43,9 +43,9 @@
   --segmented-hover-bg: #f4f4f5;
 
   /* Status */
-  --success: #2f7d4f;
+  --success: #287347;
   --success-soft: #e6f2ea;
-  --warning: #a86512;
+  --warning: #98580c;
   --warning-soft: #fbf0dc;
   --danger: #b91c1c;
   --danger-soft: #fef2f2;

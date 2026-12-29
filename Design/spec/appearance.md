@@ -4,16 +4,16 @@ Tokens: [`boards/tokens.css`](../boards/tokens.css). Proposal [W09](decisions.md
 
 ## 1. Palette
 
-- **P3 Warm Paper + Deep Charcoal + Coral Bill** (unified with the app icon): warm paper canvas
-  (`--background: #f8f7f4`), soft warm sidebar (`--sidebar: #f1efe9`), clean white surfaces (`--surface`),
-  neutral deep charcoal for text and primary actions (`--foreground`, `--primary: #1e2022`), and the
-  waxbill's coral-red bill (`--accent: #e05250`) as the sole brand accent (selected sidebar indicator, active
-  chips, scrollbars, and subtle highlights). Unrelated teal hues are retired.
-- Status colours are separate from the accent: `--success`, `--warning`, `--danger`, each with a soft fill for
-  banners. Red means a problem, never decoration.
-- Dark appearance: warm graphite (`--background: #171716`, `--surface: #222220`) with light ink primary
-  (`--primary: #efeee9`) and softened coral accent (`--accent: #f0716f`). Appearance follows the system
-  unless set in Settings.
+- **Neutral Zinc + Deep Charcoal + Waxbill Red** (unified with the app icon): pure white canvas and surfaces
+  (`--background: #ffffff`, `--surface: #ffffff`), cool neutral sidebar (`--sidebar: #f5f5f6`), deep charcoal
+  for text and primary actions (`--foreground`, `--primary: #18181b`), and the waxbill's eye-mask red
+  (`--brand-bill` / `--accent: #c65050`) as the sole brand accent (selected sidebar indicator, active segmented
+  controls, checkboxes, progress bar, focus ring, and scrollbars).
+- Status colours are separate from the accent: `--success`, `--warning`, `--danger`, each paired with a soft
+  fill for banners. All semantic foreground/background pairs are verified against WCAG 2.1 AA in `src/theme.rs`.
+- Dark appearance: neutral charcoal (`--background: #161618`, `--surface: #1c1c1f`, `--sidebar: #111113`) with
+  light ink primary (`--primary: #f4f4f5`) and lifted coral accent (`--accent: #e26a6a`). Appearance follows
+  the system unless set in Settings.
 
 ## 2. Type
 
