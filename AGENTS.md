@@ -18,7 +18,7 @@ Bootstrap prompt:
 
 The current direction (see `Design/spec/decisions.md`):
 - a light front end for Serval: forms in, files out; it does not reimplement Serval
-- GPUI through `gpui-kit` (pinned exactly), with gpui-component's widgets
+- GPUI through `gpui-kit` 1.x (official standalone `gpui 0.3`, SemVer-locked via `Cargo.lock`), with gpui-component's widgets
 - Serval runs as a plain process with every answer as a flag and `--progress json` events (W03); no PTY
 - show the exact command being run; Serval's ordinary output goes to the run log
 
@@ -58,6 +58,23 @@ The current direction (see `Design/spec/decisions.md`):
 3. Keep the exact Serval command visible and copyable.
 4. Every board state can be opened with `--design-state <name>` and compared with its board.
 5. Avoid unnecessary dependencies and avoid speculative overengineering.
+
+## Large media batches
+
+- Design for real camera files, removable drives, cancellation and interruption. Keep the first preview
+  responsive. Separate file discovery from codec probing and reuse probe results within a job.
+- Stage output beside its destination and publish without overwriting existing files. For exports
+  that leave originals intact, avoid per-file disk flushes unless the workflow requires durability.
+- In-place replacement needs explicit consent. Verify the output, sidecars and backups before
+  removing originals. Track large media by size and modification time without full-file
+  hashing. Probe the published MP4 again on recovery. These checks cannot detect every
+  same-size edit with an unchanged timestamp. Keep originals when a check fails.
+- Count full reads, hashes, decodes and subprocess launches per file. Justify each extra pass by
+  the failure it catches. Measure elapsed time, output size and quality on representative samples.
+- Copy compatible streams only when the operation permits it. Preserve redaction guarantees across
+  all codecs and fallbacks. Test hardware support with the selected FFmpeg binary before using it.
+- Use an on-disk Cargo target directory for large builds in temporary worktrees. Share it across
+  compatible builds to avoid filling a memory-backed temporary filesystem.
 
 ## Notes for decision making
 

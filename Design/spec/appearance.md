@@ -4,13 +4,17 @@ Tokens: [`boards/tokens.css`](../boards/tokens.css). Proposal [W09](decisions.md
 
 ## 1. Palette
 
-- From the app icon: warm paper background (`--background`), white surfaces (`--surface`), teal ink for text
-  and the primary action (`--foreground`, `--primary`), the waxbill's coral-red bill as the accent
-  (`--accent`), used only for the selected sidebar marker and inline links.
-- Status colours are separate from the accent: `--success`, `--warning`, `--danger`, each with a soft fill for
-  banners. Red means a problem, never decoration.
-- Dark appearance: the same roles in `[data-appearance="dark"]`; the primary turns light teal on dark ink.
-  Appearance follows the system unless set in Settings.
+- **Neutral Zinc + Deep Charcoal + Waxbill Red** (unified with the app icon): pure white canvas and surfaces
+  (`--background: #ffffff`, `--surface: #ffffff`), cool neutral sidebar (`--sidebar: #f5f5f6`), deep charcoal
+  for text and primary actions (`--foreground`, `--primary: #18181b`), and the waxbill's eye-mask red
+  (`--brand-bill` / `--accent: #c65050`) as the sole brand accent (selected sidebar indicator, active segmented
+  controls, checkboxes, progress bar, focus ring, and scrollbars).
+- Status colours are separate from the accent: `--success`, `--warning`, `--danger`, each paired with a soft
+  fill for banners. The token foreground/background pairs listed in `src/theme.rs` are verified against
+  WCAG 2.1 AA contrast thresholds.
+- Dark appearance: neutral charcoal (`--background: #161618`, `--surface: #1c1c1f`, `--sidebar: #111113`) with
+  light ink primary (`--primary: #f4f4f5`) and lifted coral accent (`--accent: #e26a6a`). Appearance follows
+  the system unless set in Settings.
 
 ## 2. Type
 
@@ -27,10 +31,13 @@ Tokens: [`boards/tokens.css`](../boards/tokens.css). Proposal [W09](decisions.md
   errors as the only text.
 - Buttons are verbs (运行, 停止, 继续运行, 打开文件夹); a button and its shortcut do the same thing.
 
-## 4. Implementation
+## 4. Implementation (Layered Design System)
 
-- `gpui-kit` 0.7, pinned with `=`; bumped deliberately (weekly upstream snapshots).
-- A Waxbill theme for gpui-component is generated from `tokens.css` (same names), and a test compares the two
-  so they cannot drift.
-- gpui-component's widgets are used as they are (input with IME, select, switch/checkbox/radio, dialog,
-  notification, progress, table, sidebar); custom drawing only for the path picker and the run bar.
+- Three-layer architecture to keep future global changes localized:
+  1. **Design Tokens** (`Design/boards/tokens.css`, parsed via `src/theme.rs` with unit tests enforcing light/dark parity).
+  2. **UI Primitives** (`src/ui.rs`): `PageLayout`, `centered_stage`, `section` (F2 hairline section), `segmented`
+     (recessed equal-width selector), `chip` (multi-select filter toggle), `shortcut_kbd`, `path_display`,
+     `progress_bar`, `external_link_button`.
+  3. **Screens** (`src/screens/`, `src/progress.rs`, `src/redaction_screen.rs`): compose primitives rather than
+     hand-styling colors, spacing, or button variants.
+- Built on `gpui-kit` 1.1 (official standalone `gpui` 0.3.0).

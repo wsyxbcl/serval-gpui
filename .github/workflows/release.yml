@@ -15,10 +15,65 @@ env:
   BIN_NAME: waxbill
 
 jobs:
+  preflight:
+    # Fast sanity gate before 4-platform LTO builds: verify tag format, Cargo.toml version match,
+    # and that no already-published release exists for this tag.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@v4
+
+      - name: Validate release tag and version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '${tag}' is not valid semver (expected vX.Y.Z or vX.Y.Z-pre.N)."
+            exit 1
+          fi
+
+          cargo_version=$(awk -F'"' '/^\[package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)
+          if [ "v${cargo_version}" != "${tag}" ]; then
+            echo "::error::Tag '${tag}' does not match Cargo.toml package version '${cargo_version}'."
+            exit 1
+          fi
+
+          set +e
+          api_out=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq '.draft' 2>&1)
+          api_status=$?
+          set -e
+
+          if [ "${api_status}" -eq 0 ]; then
+            if [ "${api_out}" = "false" ]; then
+              echo "::error::Release '${tag}' is already published. Bump the version instead of reusing a published tag."
+              exit 1
+            elif [ "${api_out}" = "true" ]; then
+              echo "Existing draft release found for ${tag}; continuing."
+            else
+              echo "::error::Unexpected release state for '${tag}': ${api_out}"
+              exit 1
+            fi
+          elif grep -q "HTTP 404" <<< "${api_out}"; then
+            echo "No existing release for ${tag}; continuing."
+          else
+            echo "::error::Failed to query GitHub release '${tag}': ${api_out}"
+            exit 1
+          fi
+          echo "Preflight passed for ${tag} (Cargo.toml ${cargo_version})."
+
   build-windows:
+    needs: preflight
     uses: ./.github/workflows/release-windows.yml
 
   build:
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +138,7 @@ jobs:
         with:
           name: ${{ matrix.target }}
           path: ${{ env.ASSET }}
+          if-no-files-found: error
 
   draft-release:
     # Tags only: a draft to check before publishing.
@@ -97,6 +153,39 @@ jobs:
         with:
           path: archives
           merge-multiple: true
+
+      - name: Verify expected archives and generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="${GITHUB_REF_NAME}"
+          expected=(
+            "${BIN_NAME}-${ref}-x86_64-unknown-linux-gnu.tar.gz"
+            "${BIN_NAME}-${ref}-x86_64-apple-darwin.zip"
+            "${BIN_NAME}-${ref}-aarch64-apple-darwin.zip"
+            "${BIN_NAME}-${ref}-x86_64-pc-windows-msvc.zip"
+          )
+          missing=0
+          for asset in "${expected[@]}"; do
+            if [ ! -f "archives/${asset}" ]; then
+              echo "::error::Missing expected release archive: ${asset}"
+              missing=1
+            fi
+          done
+          if [ "${missing}" -ne 0 ]; then
+            echo "Found in archives/:"
+            ls -la archives/
+            exit 1
+          fi
+          (
+            cd archives
+            LC_ALL=C sha256sum -- "${expected[@]}" | sort -k2 > ../SHA256SUMS.txt
+          )
+          mv SHA256SUMS.txt archives/SHA256SUMS.txt
+          (
+            cd archives
+            sha256sum -c SHA256SUMS.txt
+          )
 
       - name: Create the draft release
         uses: softprops/action-gh-release@v2

@@ -14,14 +14,13 @@ use crate::screens::observe::ObserveForm;
 use crate::screens::simple::{self, SimpleForm};
 use crate::screens::translate::TranslateForm;
 use crate::screens::update::UpdateForm;
-use crate::screens::{Form, ScreenId, groups};
+use crate::screens::{Form, ScreenId, groups, maintenance_items};
 use crate::scroll_area::with_scrollbar;
 use crate::serval::{self, ServalStatus};
 use crate::settings::{Appearance, Settings};
 use crate::theme;
 use crate::theme::TokensExt;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::theme::ThemeMode;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, StyledExt, TitleBar, h_flex, v_flex};
@@ -35,10 +34,14 @@ use std::time::Duration;
 actions!(waxbill, [RunCommand, StopCommand, OpenSettings, ToggleHelp]);
 
 pub fn bind_keys(cx: &mut App) {
+    // GPUI 0.3 resolves the secondary modifier only with a host OS.
+    let shortcut = |keys: &str, action: Box<dyn Action>| {
+        KeyBinding::load(keys, action, None, false, None, cx).expect("valid Waxbill shortcut")
+    };
     cx.bind_keys([
-        KeyBinding::new("secondary-enter", RunCommand, None),
-        KeyBinding::new("secondary-.", StopCommand, None),
-        KeyBinding::new("secondary-,", OpenSettings, None),
+        shortcut("secondary-enter", Box::new(RunCommand)),
+        shortcut("secondary-.", Box::new(StopCommand)),
+        shortcut("secondary-,", Box::new(OpenSettings)),
         KeyBinding::new("f1", ToggleHelp, None),
     ]);
 }
@@ -54,7 +57,13 @@ pub const DESIGN_STATES: &[&str] = &[
     "settings-ready",
     "settings-unsupported",
     "capture-ready",
+    "xmp-init",
+    "xmp-backups",
     "volunteer-progress",
+    "media-redaction",
+    "transcode",
+    "transcode-inspecting",
+    "caracal-writeback",
     "extract-events",
     "extract-from-data",
     "extract-keep-dirs",
@@ -82,9 +91,13 @@ pub struct Waxbill {
     /// Screens that are only paths, checkboxes and choices.
     simple: HashMap<ScreenId, Entity<SimpleForm>>,
     translate: Entity<TranslateForm>,
+    pub(crate) conversion: crate::transcode_screen::Conversion,
+    redaction: Entity<crate::redaction_screen::Redaction>,
     pub(crate) progress: Entity<crate::progress::Progress>,
     browse: Entity<crate::browse::Browse>,
     update: Entity<UpdateForm>,
+    backups: Entity<crate::screens::backups::Backups>,
+    pub(crate) handoff: Option<crate::writeback_screen::Page>,
     /// The choice in the conflicts dialog: skip, replace or rename (questions.md §3).
     pub(crate) conflict_choice: usize,
     /// The identified-species question while it is open: the checked species (questions.md §4).
@@ -101,6 +114,9 @@ pub struct Waxbill {
     /// Where the page and the sidebar are scrolled, for their scrollbars.
     page_scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
+    more_tools_open: bool,
+    copied_command: Option<String>,
+    copy_seq: u64,
     next_run_id: u64,
     pub(crate) help: crate::help::HelpState,
     focus: FocusHandle,
@@ -138,12 +154,15 @@ impl Waxbill {
                 crate::browse::BrowseEvent::Extract {
                     csv,
                     species,
-                    rating,
+                    ratings,
                 } => {
-                    let (csv, species, rating) =
-                        (csv.to_string_lossy().into_owned(), species.clone(), *rating);
+                    let (csv, species, ratings) = (
+                        csv.to_string_lossy().into_owned(),
+                        species.clone(),
+                        ratings.clone(),
+                    );
                     this.extract.update(cx, |form, cx| {
-                        form.set_selection(csv, species, rating, window, cx)
+                        form.set_selection(csv, species, ratings, window, cx)
                     });
                     this.go(ScreenId::Extract, cx);
                 }
@@ -164,7 +183,10 @@ impl Waxbill {
         .collect();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        Self::listen_for_edits(window, cx);
+        let icon = Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON.to_vec()));
         let mut app = Waxbill {
+            handoff: None,
             screen: ScreenId::Observe,
             observe,
             capture,
@@ -172,8 +194,11 @@ impl Waxbill {
             simple,
             translate,
             browse,
+            conversion: Default::default(),
+            redaction: cx.new(|cx| crate::redaction_screen::Redaction::new(window, cx)),
             progress: cx.new(|_| Default::default()),
             update,
+            backups: cx.new(|cx| crate::screens::backups::Backups::new(window, cx)),
             conflict_choice: 0,
             id_species: None,
             serval: ServalStatus::Checking,
@@ -183,10 +208,13 @@ impl Waxbill {
             quit_when_stopped: false,
             page_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
+            more_tools_open: false,
+            copied_command: None,
+            copy_seq: 0,
             next_run_id: 0,
             help: Default::default(),
             focus,
-            icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON.to_vec())),
+            icon,
         };
         // Closing the window while a command runs asks first (Windows and macOS close through the system; the
         // Linux title bar button calls `should_close` itself).
@@ -207,6 +235,41 @@ impl Waxbill {
             version: version.into(),
         };
         match design_state {
+            Some("xmp-backups") => {
+                app.screen = ScreenId::XmpBackups;
+                app.serval = example_serval("0.8.3", "serval");
+                app.backups.update(cx, |form, cx| form.example(window, cx));
+            }
+            Some("xmp-init") => {
+                app.screen = ScreenId::XmpInit;
+                app.serval = example_serval("0.8.3", "serval");
+                let path = launch
+                    .open
+                    .unwrap_or_else(|| PathBuf::from("/data/2024_spring"));
+                app.simple[&ScreenId::XmpInit].update(cx, |form, cx| {
+                    form.set_path("dir", path.to_string_lossy().into_owned(), window, cx);
+                });
+            }
+            Some("caracal-writeback") => {
+                app.screen = ScreenId::XmpUpdate;
+                app.handoff = Some(crate::writeback_screen::Page::example());
+                app.serval = example_serval("0.8.3-rc.2", "serval");
+            }
+            Some("transcode-inspecting") => {
+                app.screen = ScreenId::Transcode;
+                app.conversion = crate::transcode_screen::Conversion::inspection_example();
+            }
+            Some("transcode") => {
+                app.screen = ScreenId::Transcode;
+                app.conversion.source = launch.open;
+            }
+            Some("media-redaction") => {
+                app.screen = ScreenId::Redaction;
+                if let Some(sample) = launch.open {
+                    app.redaction
+                        .update(cx, |view, cx| view.example(sample, cx));
+                }
+            }
             Some(state @ ("volunteer-progress" | "extract-events")) => {
                 let path = launch.open.unwrap_or_else(|| {
                     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -334,39 +397,55 @@ impl Waxbill {
 
     fn detect_serval(&mut self, program: Option<PathBuf>, run: bool, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let (status, event_extract, list_input) = cx
+            let (status, event_extract, list_input, gps, incremental_init, writeback) = cx
                 .background_executor()
                 .spawn(async move {
                     let status = serval::find(program);
-                    let supports = |command: &str, flag: &str| {
-                        status.program().is_some_and(|program| {
-                            crate::runner::background_command(program)
-                                .args([command, "--help"])
-                                .output()
-                                .is_ok_and(|out| {
-                                    out.status.success()
-                                        && String::from_utf8_lossy(&out.stdout)
-                                            .split_whitespace()
-                                            .any(|word| word == flag)
-                                })
-                        })
+                    let help = |args: &[&str]| {
+                        status
+                            .program()
+                            .and_then(|program| {
+                                crate::runner::background_command(program)
+                                    .args(args)
+                                    .output()
+                                    .ok()
+                            })
+                            .filter(|o| o.status.success())
+                            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                            .unwrap_or_default()
                     };
-                    let events = supports("extract", "--unit");
-                    let lists = supports("observe", "--files-from");
-                    (status, events, lists)
+                    let has = |help: &str, flag: &str| help.split_whitespace().any(|s| s == flag);
+                    let events = has(&help(&["extract", "--help"]), "--unit");
+                    let observe = help(&["observe", "--help"]);
+                    let init = help(&["xmp", "init", "--help"]);
+                    let set = help(&["xmp", "set", "--help"]);
+                    (
+                        status,
+                        events,
+                        has(&observe, "--files-from"),
+                        has(&observe, "--gps"),
+                        has(&init, "--info"),
+                        has(&set, "--backup") && has(&set, "--progress"),
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                cx.set_global(crate::serval::ServalProgram(
-                    status.program().map(Into::into),
-                ));
+                cx.set_global(crate::serval::ServalProgram {
+                    path: status.program().map(Into::into),
+                    writeback,
+                });
                 crate::log::line(format!("Serval: {status:?}"));
+                this.simple[&ScreenId::XmpInit].update(cx, |form, cx| {
+                    form.supports_incremental_init = incremental_init;
+                    cx.notify();
+                });
                 this.extract.update(cx, |form, cx| {
                     form.supports_events = event_extract;
                     cx.notify();
                 });
                 this.observe.update(cx, |form, cx| {
                     form.supports_files_from = list_input;
+                    form.supports_gps = gps;
                     cx.notify();
                 });
                 this.progress.update(cx, |form, cx| {
@@ -375,6 +454,7 @@ impl Waxbill {
                 this.serval = status;
                 // The write preview needs Serval.
                 this.update.update(cx, |form, cx| form.recheck(cx));
+                this.backups.update(cx, |form, cx| form.refresh(cx));
                 cx.notify();
             });
             if run {
@@ -444,8 +524,31 @@ impl Waxbill {
         .detach();
     }
 
+    pub(crate) fn tools_busy(&self, cx: &App) -> bool {
+        self.conversion.stop.is_some()
+            || self.progress.read(cx).busy
+            || self.redaction.read(cx).stop.is_some()
+    }
+    pub(crate) fn page_top(&self) {
+        self.page_scroll.set_offset(point(px(0.), px(0.)));
+    }
     /// Show a screen; it is also where the next launch opens.
     pub(crate) fn go(&mut self, screen: ScreenId, cx: &mut Context<Self>) {
+        if self.conversion.stop.is_some() {
+            return;
+        }
+        if screen != ScreenId::Transcode {
+            self.conversion.approved = false;
+        }
+        if let Some(page) = &self.handoff {
+            if page.writing() {
+                return;
+            }
+            if let Some(page) = self.handoff.take() {
+                let _ = page.answer.send(crate::writeback::Decision::Cancel);
+            }
+            self.page_top();
+        }
         // Each screen opens at its top (its results, if any), not where the last screen was scrolled to.
         if self.screen != screen {
             self.page_scroll.set_offset(point(px(0.), px(0.)));
@@ -472,7 +575,7 @@ impl Waxbill {
 
     /// Run bar button and Ctrl+Enter: run the current screen's command, or stop it while it runs.
     fn run_or_stop(&mut self, cx: &mut Context<Self>) {
-        if self.run_question_open() {
+        if self.handoff.is_some() || self.run_question_open() {
             return;
         }
         if self.running_screen() == Some(self.screen) {
@@ -557,18 +660,32 @@ impl Waxbill {
             .filter(|last| last.outcome == Outcome::Stopped && last.form_command == form_command)
             .and_then(|last| last.created_output.clone())
             .or_else(|| crate::run_dialogs::created_output(&plan.args));
-        let mut run = match Running::start(&program, &args, &plan.cwd) {
+        // Output directories might not exist yet. Never rebase CSV-relative extraction
+        // or XMP writes on a different directory if the source has disappeared.
+        let cwd = match &form {
+            Form::Observe(_) | Form::Simple(_) | Form::Capture(_) | Form::Translate(_) => plan
+                .cwd
+                .ancestors()
+                .find(|dir| dir.is_dir())
+                .unwrap_or(&plan.cwd),
+            _ => &plan.cwd,
+        };
+        let mut run = match Running::start(&program, &args, cwd) {
             Ok(process) => Run::new(command, process),
             Err(err) => Run::failed_to_start(command, format!("{}: {err}", program.display())),
         };
         run.form_command = form_command;
         run.args = args;
-        run.output_dir = plan
-            .args
-            .iter()
-            .position(|a| a == "-o")
-            .and_then(|i| plan.args.get(i + 1))
-            .map(PathBuf::from);
+        // XMP copy takes the destination as its second positional argument.
+        run.output_dir = if screen == ScreenId::XmpCopy {
+            plan.args.last()
+        } else {
+            plan.args
+                .windows(2)
+                .find(|pair| pair[0] == "-o")
+                .map(|pair| &pair[1])
+        }
+        .map(PathBuf::from);
         run.created_output = created_output;
         self.next_run_id += 1;
         let id = self.next_run_id;
@@ -643,18 +760,41 @@ impl Waxbill {
         }
     }
 
+    fn copy_command(&mut self, command: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+        self.copy_seq += 1;
+        let seq = self.copy_seq;
+        self.copied_command = Some(command);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1600))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copy_seq == seq {
+                    this.copied_command = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The run bar for the current screen: from its run if there is one, else from the form's plan.
     fn bar(&self, form: &Form, cx: &App) -> Bar {
         let plan = form.plan(cx);
         let command = crate::screens::display_command(&plan.args);
         let serval_ready = matches!(self.serval, ServalStatus::Ready { .. });
         let other_running = self.running_screen().is_some_and(|s| s != self.screen);
+        let copied =
+            !command.is_empty() && self.copied_command.as_deref() == Some(command.as_str());
         let idle = |title: &str, detail: String, enabled: bool| Bar {
             tone: Tone::Idle,
             title: title.to_string(),
             detail,
             progress: None,
             command: command.clone(),
+            copied,
             button: t("运行", "Run"),
             shortcut: "secondary-enter",
             enabled,
@@ -708,6 +848,7 @@ impl Waxbill {
                     detail: run.progress_line(),
                     progress: Some(run.fraction()),
                     command: run.command.clone(),
+                    copied,
                     button: t("暂停", "Pause"),
                     shortcut: "secondary-.",
                     enabled: !run.stopping(),
@@ -771,6 +912,7 @@ impl Waxbill {
             } else {
                 run.command.clone()
             },
+            copied,
             button,
             shortcut: "secondary-enter",
             enabled,
@@ -779,6 +921,9 @@ impl Waxbill {
     }
 
     fn form(&self) -> Option<Form> {
+        if self.handoff.is_some() {
+            return None;
+        }
         self.form_of(self.screen)
     }
 
@@ -789,9 +934,19 @@ impl Waxbill {
             ScreenId::Extract => Some(Form::Extract(self.extract.clone())),
             ScreenId::Translate => Some(Form::Translate(self.translate.clone())),
             ScreenId::XmpUpdate => Some(Form::Update(self.update.clone())),
+            ScreenId::XmpBackups => Some(Form::Backups(self.backups.clone())),
             id if self.simple.contains_key(&id) => Some(Form::Simple(self.simple[&id].clone())),
             _ => None,
         }
+    }
+
+    fn screen_has_help(&self) -> bool {
+        self.handoff.is_none()
+            && (self.form().is_some()
+                || matches!(
+                    self.screen,
+                    ScreenId::Browse | ScreenId::Progress | ScreenId::Transcode
+                ))
     }
 
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -813,6 +968,7 @@ impl Waxbill {
                 t("未找到 Serval", "Serval not found").to_string(),
             ),
         };
+        let has_help = self.screen_has_help();
         TitleBar::new()
             .h(tokens.px("titlebar-h"))
             .on_close_window(cx.listener(|this, _, window, cx| {
@@ -826,10 +982,10 @@ impl Waxbill {
                     .pr(tokens.px("space-2"))
                     .justify_between()
                     .child(
-                        // The bird carries the design language: shown at a size where it reads.
                         h_flex()
+                            .items_center()
                             .gap(tokens.px("space-2"))
-                            .child(img(self.icon.clone()).size(px(30.)))
+                            .child(crate::ui::brand_badge(self.icon.clone(), px(28.), cx))
                             .child(
                                 div()
                                     .text_size(tokens.px("text-lg"))
@@ -839,21 +995,24 @@ impl Waxbill {
                     )
                     .child(
                         h_flex()
-                            // On Windows the title bar is a drag area; occluding it here lets clicks reach the pill and the
-                            // settings button instead of grabbing the window.
+                            // On Windows the title bar is a drag area; occluding it here lets clicks reach the pill and
+                            // utility icons instead of grabbing the window.
                             .id("title-actions")
                             .occlude()
-                            .gap(tokens.px("space-3"))
+                            .items_center()
+                            .gap(tokens.px("space-1"))
                             .child(
                                 h_flex()
                                     .id("serval-pill")
+                                    .h(px(28.))
+                                    .items_center()
                                     .gap(tokens.px("space-2"))
                                     .px(tokens.px("space-3"))
-                                    .py(px(3.))
-                                    .rounded_full()
+                                    .rounded(tokens.px("radius-sm"))
                                     .bg(cx.theme().muted)
-                                    .text_size(tokens.px("text-sm"))
+                                    .text_size(tokens.px("text-xs"))
                                     .cursor_pointer()
+                                    .hover(|s| s.bg(cx.theme().border))
                                     .child(div().size(px(7.)).rounded_full().bg(dot))
                                     .child(label)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -861,14 +1020,64 @@ impl Waxbill {
                                         cx.notify();
                                     })),
                             )
+                            .child(div().mx(px(4.)).w(px(1.)).h(px(14.)).bg(cx.theme().border))
+                            .child({
+                                let is_dark = cx.theme().mode.is_dark();
+                                crate::ui::title_icon_button(
+                                    "title-theme",
+                                    if is_dark {
+                                        IconName::Sun
+                                    } else {
+                                        IconName::Moon
+                                    },
+                                    false,
+                                    if is_dark {
+                                        t("切换到浅色模式", "Switch to light mode")
+                                    } else {
+                                        t("切换到深色模式", "Switch to dark mode")
+                                    },
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.set_appearance(
+                                            if is_dark {
+                                                Appearance::Light
+                                            } else {
+                                                Appearance::Dark
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ))
+                            })
+                            .when(has_help, |row| {
+                                row.child(
+                                    crate::ui::title_icon_button(
+                                        "title-help",
+                                        IconName::CircleQuestionMark,
+                                        self.help.open,
+                                        t("帮助 (F1)", "Help (F1)"),
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_help(cx))),
+                                )
+                            })
                             .child(
-                                Button::new("settings")
-                                    .ghost()
-                                    .icon(Icon::new(IconName::Settings))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                crate::ui::title_icon_button(
+                                    "title-settings",
+                                    IconName::Settings,
+                                    self.screen == ScreenId::Settings,
+                                    t("设置 (Ctrl+,)", "Settings (Ctrl+,)"),
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.go(ScreenId::Settings, cx);
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             ),
                     ),
             )
@@ -885,6 +1094,7 @@ impl Waxbill {
             .gap(tokens.px("space-3"))
             .rounded(tokens.px("radius-sm"))
             .text_size(tokens.px("text-md"))
+            .font_medium()
             .cursor_pointer()
             .when(active, |item| {
                 item.bg(cx.theme().sidebar_accent)
@@ -892,22 +1102,22 @@ impl Waxbill {
                     .child(
                         div()
                             .absolute()
-                            .left(px(-8.))
-                            .top(px(8.))
+                            .left(px(0.))
+                            .top(px(7.))
                             .w(px(3.))
-                            .h(px(18.))
-                            .rounded_full()
+                            .h(px(20.))
+                            .rounded_r_full()
                             .bg(tokens.color("accent")),
                     )
             })
             .when(!active, |item| {
                 item.hover(|item| item.bg(cx.theme().sidebar_accent.opacity(0.6)))
             })
-            .child(
-                Icon::new(id.icon())
-                    .size(px(15.))
-                    .text_color(cx.theme().muted_foreground),
-            )
+            .child(Icon::new(id.icon()).size(px(15.)).text_color(if active {
+                cx.theme().foreground
+            } else {
+                cx.theme().muted_foreground
+            }))
             // A long name (English) ends in "…" rather than running past the sidebar.
             .child(div().flex_1().min_w_0().truncate().child(id.label()))
             .when(self.running_screen() == Some(id), |item| {
@@ -923,16 +1133,21 @@ impl Waxbill {
             }))
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, vp: crate::ui::Viewport, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
         let mut list = v_flex().gap(px(2.));
-        for (title, items) in groups() {
+        for (idx, (title, items)) in groups().into_iter().enumerate() {
             list = list.child(
                 div()
                     .px(tokens.px("space-3"))
-                    .pt(tokens.px("space-4"))
+                    .pt(if idx == 0 {
+                        tokens.px("space-2")
+                    } else {
+                        tokens.px("space-4")
+                    })
                     .pb(tokens.px("space-1"))
-                    .text_size(tokens.px("text-sm"))
+                    .text_size(tokens.px("text-xs"))
+                    .font_medium()
                     .text_color(cx.theme().muted_foreground)
                     .child(title),
             );
@@ -940,18 +1155,41 @@ impl Waxbill {
                 list = list.child(self.sidebar_item(*id, cx));
             }
         }
+        let maintenance = maintenance_items();
+        let maintenance_open = self.more_tools_open || maintenance.contains(&self.screen);
+        list = list.child(
+            h_flex()
+                .id("nav-more-tools")
+                .mt(tokens.px("space-3"))
+                .px(tokens.px("space-3"))
+                .py(tokens.px("space-1"))
+                .gap(tokens.px("space-1"))
+                .rounded(tokens.px("radius-sm"))
+                .cursor_pointer()
+                .text_size(tokens.px("text-xs"))
+                .text_color(cx.theme().muted_foreground)
+                .hover(|d| d.text_color(cx.theme().foreground))
+                .child(if maintenance_open { "▾" } else { "▸" })
+                .child(t("更多维护工具", "Maintenance tools"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.more_tools_open = !this.more_tools_open;
+                    cx.notify();
+                })),
+        );
+        if maintenance_open {
+            for id in maintenance {
+                list = list.child(self.sidebar_item(*id, cx));
+            }
+        }
         v_flex()
-            .w(tokens.px("sidebar-w"))
+            .w(vp.sidebar_w)
             .flex_shrink_0()
             .h_full()
-            .pb(tokens.px("space-3"))
             .justify_between()
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .border_r_1()
             .border_color(cx.theme().border)
-            // Twelve entries under five headings: on a short window the groups scroll, Settings stays put. The
-            // side padding is inside the scroll area, which clips: the selected item's coral marker sits in it.
             .child(with_scrollbar(
                 div().flex_1().min_h_0(),
                 div()
@@ -959,15 +1197,11 @@ impl Waxbill {
                     .size_full()
                     .overflow_y_scroll()
                     .px(tokens.px("space-2"))
+                    .pb(tokens.px("space-3"))
                     .child(list),
                 &self.nav_scroll,
                 "nav",
             ))
-            .child(
-                div()
-                    .px(tokens.px("space-2"))
-                    .child(self.sidebar_item(ScreenId::Settings, cx)),
-            )
     }
 
     fn render_results(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1015,7 +1249,7 @@ impl Waxbill {
         let step =
             |id: &'static str, label: &'static str, screen: ScreenId, cx: &mut Context<Self>| {
                 let table = table.to_string_lossy().into_owned();
-                Button::new(id).outline().label(label).on_click(cx.listener(
+                crate::ui::outline_button(id, label, false, cx).on_click(cx.listener(
                     move |this, _, window, cx| {
                         // A screen whose own command is running keeps its form as it is.
                         if this.running_screen() != Some(screen) {
@@ -1024,6 +1258,9 @@ impl Waxbill {
                                 ScreenId::Capture => this
                                     .capture
                                     .update(cx, |form, cx| form.set_csv(table, window, cx)),
+                                ScreenId::Redaction => this
+                                    .redaction
+                                    .update(cx, |form, cx| form.set_list(table.into(), cx)),
                                 ScreenId::Extract => this
                                     .extract
                                     .update(cx, |form, cx| form.set_csv(table, window, cx)),
@@ -1058,6 +1295,18 @@ impl Waxbill {
                     ScreenId::Extract,
                     cx,
                 ))
+                .when(
+                    run.outcome == Outcome::Finished
+                        && !run.args.iter().any(|arg| arg == "-x" || arg == "--xmp"),
+                    |row| {
+                        row.child(step(
+                            "next-redact",
+                            t("媒体脱敏", "Media redaction"),
+                            ScreenId::Redaction,
+                            cx,
+                        ))
+                    },
+                )
                 .child(step(
                     "next-browse",
                     t("查看媒体", "View media"),
@@ -1067,7 +1316,7 @@ impl Waxbill {
         )
     }
 
-    fn render_heading(&self, summary: &'static str, help: bool, cx: &mut Context<Self>) -> Div {
+    fn render_heading(&self, summary: &'static str, cx: &mut Context<Self>) -> Div {
         let tokens = cx.tokens();
         v_flex()
             .gap(tokens.px("space-1"))
@@ -1078,28 +1327,41 @@ impl Waxbill {
                     .child(self.screen.label()),
             )
             .child(
-                h_flex()
-                    .gap(tokens.px("space-1"))
+                div()
                     .text_size(tokens.px("text-sm"))
                     .text_color(cx.theme().muted_foreground)
-                    .child(summary)
-                    .when(help, |line| {
-                        line.child(
-                            div()
-                                .id("help-link")
-                                .cursor_pointer()
-                                .text_color(tokens.color("accent"))
-                                .child(t("帮助", "Help"))
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_help(cx))),
-                        )
-                    }),
+                    .child(summary),
             )
     }
 
-    fn render_screen(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_screen(&self, vp: crate::ui::Viewport, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens().clone();
         let form = self.form();
-        let content = if self.screen == ScreenId::Progress {
+
+        // Split-workspace screens (currently Media Redaction) own their full-bleed canvas and bottom run bar.
+        if self.handoff.is_none() && self.screen.layout() == crate::ui::PageLayout::SplitWorkspace {
+            return v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.redaction.clone())
+                .into_any_element();
+        }
+
+        let content = if let Some(page) = &self.handoff {
+            self.render_handoff(page, cx)
+        } else if self.screen == ScreenId::Transcode {
+            v_flex()
+                .gap(tokens.px("space-5"))
+                .child(self.render_heading(
+                    t(
+                        "将文件夹及子文件夹中的 AVI 和 MOV 转为 MP4，保留目录结构。",
+                        "Convert AVI and MOV files to MP4, keeping the folder structure.",
+                    ),
+                    cx,
+                ))
+                .child(self.conversion_form(cx))
+        } else if self.screen == ScreenId::Progress {
             v_flex()
                 .gap(tokens.px("space-5"))
                 .child(self.render_heading(
@@ -1107,7 +1369,6 @@ impl Waxbill {
                         "查看任务文件夹中已标注和待标注的媒体。",
                         "Check labeled and pending media in a task folder.",
                     ),
-                    true,
                     cx,
                 ))
                 .child(self.progress.clone())
@@ -1120,7 +1381,6 @@ impl Waxbill {
                         "打开标签表，按条件筛选后，在 Caracal 或本地文件管理器中查看媒体。",
                         "Open a tags table, filter it, and view the media in Caracal or your file manager.",
                     ),
-                    true,
                     cx,
                 ))
                 .child(self.browse.clone())
@@ -1132,7 +1392,6 @@ impl Waxbill {
                         "修改会立即生效并保存。",
                         "Changes apply at once and are saved.",
                     ),
-                    false,
                     cx,
                 ))
                 .child(self.render_settings(cx))
@@ -1147,7 +1406,7 @@ impl Waxbill {
             });
             v_flex()
                 .gap(tokens.px("space-5"))
-                .child(self.render_heading(summary, form.is_some(), cx))
+                .child(self.render_heading(summary, cx))
                 .children(self.render_results(cx))
                 .children(form.as_ref().map(|form| {
                     // While its command runs, the form shows what is running and cannot be changed.
@@ -1160,27 +1419,36 @@ impl Waxbill {
         };
         let body = with_scrollbar(
             div().flex_1().min_h_0(),
-            div().id("screen").size_full().overflow_y_scroll().child(
-                div()
-                    .max_w(tokens.px("content-max-w"))
-                    .px(tokens.px("space-6"))
-                    .py(tokens.px("space-5"))
-                    .child(content),
-            ),
+            div()
+                .id("screen")
+                .size_full()
+                .overflow_y_scroll()
+                .child(crate::ui::centered_stage(content, vp, cx)),
             &self.page_scroll,
             "page",
         );
         let bar = form.as_ref().map(|form| self.bar(form, cx));
+        let max_w = Some(vp.content_max_w);
         v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
             .child(body)
+            .when(
+                self.handoff.is_none() && self.screen == ScreenId::Transcode,
+                |column| column.child(self.conversion_bar(vp, cx)),
+            )
             .children(bar.map(|bar| {
+                let entity = cx.entity();
                 run_bar(
                     bar,
+                    max_w,
+                    vp.page_pad_x,
                     cx.listener(|this, _, _, cx| this.run_or_stop(cx)),
                     cx.listener(|this, _, _, cx| this.cancel(cx)),
+                    move |cmd, _, cx| {
+                        entity.update(cx, |this, cx| this.copy_command(cmd, cx));
+                    },
                     cx,
                 )
             }))
@@ -1189,7 +1457,8 @@ impl Waxbill {
 }
 
 impl Render for Waxbill {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let vp = crate::ui::Viewport::from_window(window, cx);
         let dialog = self
             .render_close(cx)
             .or_else(|| self.render_cancel(cx))
@@ -1214,8 +1483,8 @@ impl Render for Waxbill {
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .child(self.render_sidebar(cx))
-                    .child(self.render_screen(cx))
+                    .child(self.render_sidebar(vp, cx))
+                    .child(self.render_screen(vp, cx))
                     .children(self.render_help(cx)),
             )
             .children(dialog)
@@ -1273,5 +1542,13 @@ mod tests {
             &[],
         );
         assert_eq!(again.join(" "), "align /json --on-existing replace");
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    #[gpui_kit::test]
+    fn register_application_shortcuts(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(super::bind_keys);
     }
 }

@@ -9,6 +9,7 @@ example data.
 
 | 中文 | English | Where |
 | --- | --- | --- |
+| 备份清单有变化，未改动文件。请核对新清单后重新确认。 | The backup list changed. No files were changed. Review the refreshed list and confirm again. | `run.rs:409` |
 | 运行 | Run | `app.rs:609` |
 | 选择程序后即可运行 | choose the program to run | `app.rs:617` |
 | Serval 版本过旧，请在设置中更换 | Serval is too old; change it in Settings | `app.rs:621` |
@@ -51,7 +52,7 @@ example data.
 | 没有权限读写这个位置。检查文件夹权限，或更换输出位置。 | No permission to read or write this location. Check the folder's permissions, or choose another output location. | `run.rs:424` |
 | 找不到文件或文件夹。检查路径是否正确，移动硬盘或网络位置是否已连接。 | A file or folder was not found. Check the path, and that the drive or network location is connected. | `run.rs:434` |
 | 表格中的时间有空值或无法读取。检查 datetime 列。 | The table's times are empty or cannot be read. Check the datetime column. | `run.rs:439` |
-| 位点表中的 deploymentID 有误，应为「位点_<collection>」。可先用「重命名」统一文件夹名。 | A deploymentID in the deployments table is wrong; it should be <deployment>_<collection>. Rename can make the folder names match first. | `run.rs:444` |
+| 布设表中的 deploymentID 有误，应为「布设_<collection>」。可先用「重命名」统一文件夹名。 | A deploymentID in the deployments table is wrong; it should be <deployment>_<collection>. Rename can make the folder names match first. | `run.rs:444` |
 | 表格缺少需要的列。检查列名（见下方原文）。 | The table is missing a column it needs. Check the column names (see the message below). | `run.rs:450` |
 | 正在扫描 | Scanning | `run.rs:474` |
 | 正在读取 | Reading | `run.rs:475` |
@@ -151,7 +152,7 @@ example data.
 | 视频 | Videos | `screens/observe.rs:357` |
 | 高级选项 | Advanced options | `screens/observe.rs:384` |
 | 生成 debug 表格（raw.csv） | Write the debug table (raw.csv) | `screens/observe.rs:396` |
-| 包含位点和文件修改时间，可用于修正时间（xmp update --datetime）。 | Adds the deployment and file modification time, for fixing times (xmp update --datetime). | `screens/observe.rs:404` |
+| 包含布设和文件修改时间，可用于修正时间（xmp update --datetime）。 | Adds the deployment and file modification time, for fixing times (xmp update --datetime). | `screens/observe.rs:504` |
 | 将读取 {} 个文件 | (format!, written per language) | `screens/observe.rs:249` |
 | 找到 {} 张图片、{} 个视频、{} 个 XMP | (format!, written per language) | `screens/observe.rs:279` |
 
@@ -159,53 +160,60 @@ example data.
 
 | 中文 | English | Where |
 | --- | --- | --- |
-| 选择 tags.csv 或 Camtrap DP 的 observations.csv | Choose tags.csv or a Camtrap DP observations.csv | `screens/capture.rs:60` |
-| 选择标签表 | choose the tags table | `screens/capture.rs:242` |
-| 找不到这个表格 | the table does not exist | `screens/capture.rs:244` |
-| 正在读取表格… | reading the table… | `screens/capture.rs:247` |
-| 表格无法读取： | cannot read the table: | `screens/capture.rs:251` |
-| 时间间隔应为至少 1 分钟的整数 | the time interval must be a whole number of minutes, at least 1 | `screens/capture.rs:253` |
-| 请在路径中选择位点所在的一层 | choose the deployment's level in the path | `screens/capture.rs:258` |
-| 找不到这个表格 | This table does not exist | `screens/capture.rs:338` |
-| 也可选择 Camtrap DP 的 observations.csv | A Camtrap DP observations.csv works too | `screens/capture.rs:343` |
-| 正在读取… | Reading… | `screens/capture.rs:351` |
-| 无法读取： | Cannot read: | `screens/capture.rs:353` |
-| 。路径深度不一致，按样例的层级计算 | . Paths have different depths; levels follow the sample | `screens/capture.rs:405` |
-| 位点所在的文件夹层级 | Deployment folder level | `screens/capture.rs:410` |
-| 标签表 | Tags table | `screens/capture.rs:499` |
-| 选择… | Choose… | `screens/capture.rs:513` |
-| 时间间隔 | Time interval | `screens/capture.rs:530` |
-| 分钟 | min | `screens/capture.rs:540` |
-| 同一位点、同一物种的两条记录相隔不少于此时间，才算两次独立捕获。 | Two records of one species at one deployment count as two captures only this far apart. | `screens/capture.rs:544` |
-| 请输入至少 1 分钟的整数。 | Enter a whole number of minutes, at least 1. | `screens/capture.rs:553` |
-| 间隔超过一周，异常值。 | Over a week: an unusual value. | `screens/capture.rs:556` |
-| 间隔从哪条记录算起 | Measure the interval from | `screens/capture.rs:559` |
-| 上一条记录 | The previous record | `screens/capture.rs:563` |
-| 每条记录都重新计时（默认） | Every record restarts the clock (default) | `screens/capture.rs:564` |
-| 上一条独立记录 | The previous independent record | `screens/capture.rs:571` |
-| 只在已计为独立的记录处重新计时 | Only records already counted as independent restart it | `screens/capture.rs:572` |
-| 分析对象 | Analyse by | `screens/capture.rs:599` |
-| 物种 | Species | `screens/capture.rs:601` |
-| 个体 | Individual | `screens/capture.rs:601` |
-| 其他选项 | Other options | `screens/capture.rs:615` |
-| 生成事件编号 | Add event IDs | `screens/capture.rs:618` |
-| 排除默认标签 | Leave out the default tags | `screens/capture.rs:630` |
-| 不计入分析 | are not counted | `screens/capture.rs:638` |
-| 输入是 Camtrap DP 的观测表 | The input is a Camtrap DP observations table | `screens/capture.rs:645` |
-| {} 个位点 · {} 分钟 · {} | (format!, written per language) | `screens/capture.rs:264` |
-| 点选路径中代表位点的一层。已选 {name}{} · 表中共有 {} 个位点 | (format!, written per language) | `screens/capture.rs:391` |
-| … 另外 {} 个 | (format!, written per language) | `screens/capture.rs:473` |
-| 按个体 | (fragment) | `screens/capture.rs:269` |
-| 按物种 | (fragment) | `screens/capture.rs:271` |
-| {rows} 行 · 也可选择 Camtrap DP 的 observations.csv | (fragment) | `screens/capture.rs:361` |
-| {rows} 行 · Camtrap DP 观测表，位点来自 deploymentID | (fragment) | `screens/capture.rs:364` |
-| 点选路径中代表位点的一层 | (fragment) | `screens/capture.rs:381` |
-| （自动识别） | (fragment) | `screens/capture.rs:393` |
-| ▸ 查看位点（{}） | (fragment) | `screens/capture.rs:437` |
-| ▾ 收起位点 | (fragment) | `screens/capture.rs:441` |
-| 岩羊 | (fragment) | `screens/capture.rs:691` |
-| 赤狐 | (fragment) | `screens/capture.rs:691` |
-| 雪豹 | (fragment) | `screens/capture.rs:691` |
+| 选择 tags.csv 或 Camtrap DP 的 observations.csv | Choose tags.csv or a Camtrap DP observations.csv | `screens/capture.rs:51` |
+| 选择标签表 | choose the tags table | `screens/capture.rs:222` |
+| 找不到这个表格 | the table does not exist | `screens/capture.rs:224` |
+| 正在读取表格… | reading the table… | `screens/capture.rs:227` |
+| 表格无法读取： | cannot read the table: | `screens/capture.rs:231` |
+| 时间间隔应为至少 1 分钟的整数 | the time interval must be a whole number of minutes, at least 1 | `screens/capture.rs:233` |
+| 表中没有可用记录 | no readable records | `screens/capture.rs:239` |
+| 路径中没有可选择的布设层级 | no deployment folder level in the paths | `screens/capture.rs:241` |
+| 请在路径中选择布设所在的一层 | choose the deployment's level in the path | `screens/capture.rs:246` |
+| 已手动选择表格格式 | Input format selected manually | `screens/capture.rs:252` |
+| 找不到这个表格 | This table does not exist | `screens/capture.rs:329` |
+| 也可选择 Camtrap DP 的 observations.csv | A Camtrap DP observations.csv works too | `screens/capture.rs:334` |
+| 正在读取… | Reading… | `screens/capture.rs:342` |
+| 无法读取： | Cannot read: | `screens/capture.rs:344` |
+| 将按 Camtrap DP 读取，请确认表中包含 deploymentID 和 eventStart。 | Using Camtrap DP. Check that deploymentID and eventStart are present. | `screens/capture.rs:352` |
+| 将按普通标签表读取，请确认表中包含 path 和 datetime。 | Using a tags table. Check that path and datetime are present. | `screens/capture.rs:357` |
+| 路径中没有可选择的布设层级 | No deployment folder level in the paths | `screens/capture.rs:394` |
+| 布设所在的文件夹层级 | Deployment folder level | `screens/capture.rs:403` |
+| 路径深度不一致，请从较深的样例路径中选择布设层级。 | Paths have different depths. Choose a level on the deepest sample. | `screens/capture.rs:417` |
+| 请选择代表布设的文件夹层级。 | Choose the deployment folder level. | `screens/capture.rs:422` |
+| 标签表 | Tags table | `screens/capture.rs:541` |
+| 选择… | Choose… | `screens/capture.rs:552` |
+| 时间间隔 | Time interval | `screens/capture.rs:595` |
+| 分钟 | min | `screens/capture.rs:607` |
+| 同一布设、同一物种的两条记录相隔不少于此时间，才算两次独立捕获。 | Two records of one species at one deployment count as two captures only this far apart. | `screens/capture.rs:612` |
+| 请输入至少 1 分钟的整数。 | Enter a whole number of minutes, at least 1. | `screens/capture.rs:621` |
+| 间隔超过一周，异常值。 | Over a week: an unusual value. | `screens/capture.rs:624` |
+| 只在已计为独立的记录处重新计时。 | Only records already counted as independent restart the clock. | `screens/capture.rs:628` |
+| 每条记录都重新计时（默认）。 | Every record restarts the clock (default). | `screens/capture.rs:633` |
+| 间隔从哪条记录算起 | Measure the interval from | `screens/capture.rs:638` |
+| 上一条记录 | Previous record | `screens/capture.rs:642` |
+| 上一条独立记录 | Previous independent | `screens/capture.rs:643` |
+| 分析对象 | Analyse by | `screens/capture.rs:659` |
+| 物种 | Species | `screens/capture.rs:661` |
+| 个体 | Individual | `screens/capture.rs:661` |
+| 其他选项 | Other options | `screens/capture.rs:676` |
+| 生成事件编号 | Add event IDs | `screens/capture.rs:679` |
+| 排除默认标签 | Leave out the default tags | `screens/capture.rs:693` |
+| 不计入分析 | are not counted | `screens/capture.rs:703` |
+| 输入是 Camtrap DP 的观测表 | The input is a Camtrap DP observations table | `screens/capture.rs:710` |
+| {} 个布设 · {} 分钟 · {} | (format!, written per language) | `screens/capture.rs:255` |
+| 已{}选择第 {} 层 · 表中 {n} 个布设 | (format!, written per language) | `screens/capture.rs:434` |
+| 发现同名布设，已按上级路径分开统计（{pair}）。请核对层级。 | (format!, written per language) | `screens/capture.rs:454` |
+| … 另外 {} 个 | (format!, written per language) | `screens/capture.rs:519` |
+| 按个体 | (fragment) | `screens/capture.rs:260` |
+| 按物种 | (fragment) | `screens/capture.rs:262` |
+| {rows} 行 · 按 deploymentID 预览布设 | (fragment) | `screens/capture.rs:366` |
+| {rows} 行 · 也可选择 Camtrap DP 的 observations.csv | (fragment) | `screens/capture.rs:372` |
+| {rows} 行 · Camtrap DP 观测表 · 按 deploymentID 预览布设，运行时再筛选记录 | (fragment) | `screens/capture.rs:376` |
+| 自动 | (fragment) | `screens/capture.rs:436` |
+| ▸ 查看布设（{}） | (fragment) | `screens/capture.rs:479` |
+| ▾ 收起布设 | (fragment) | `screens/capture.rs:487` |
+| {n} 行路径缺少所选层级，不参与统计。 | (fragment) | `screens/capture.rs:574` |
+| {n} 行缺少 deploymentID，不参与统计。 | (fragment) | `screens/capture.rs:577` |
 
 ## 查看媒体 browse
 
@@ -308,6 +316,38 @@ example data.
 | 已检查 {} 个文件，{} 个已与表格一致。表格中的值覆盖文件中的值，空白单元格不改动；每个文件保留一份原始备份。 | (format!, written per language) | `screens/update.rs:852` |
 | 还有 {} 个文件没有 XMP sidecar，将从媒体文件创建。 | (format!, written per language) | `screens/update.rs:865` |
 
+## XMP 备份 backups
+
+| 中文 | English | Where |
+| --- | --- | --- |
+|  份 |  backups | `screens/backups.rs:33` |
+| 无法启动 Serval。 | Cannot start Serval. | `screens/backups.rs:55` |
+| 无法解析备份清单。 | Invalid backup inventory. | `screens/backups.rs:64` |
+| 扫描失败。 | Scan failed. | `screens/backups.rs:71` |
+| 未收到备份清单。请检查 Serval 是否支持 XMP 备份。 | No inventory received. Check that Serval supports XMP backups. | `screens/backups.rs:72` |
+| 选择或拖入一个文件夹 | Choose or drop a folder | `screens/backups.rs:102` |
+| 请选择媒体文件夹 | Choose a media folder | `screens/backups.rs:217` |
+| 正在扫描备份… | Scanning backups… | `screens/backups.rs:218` |
+| 请检查文件夹和 Serval | Check the folder and Serval | `screens/backups.rs:220` |
+| 没有找到备份 | No backups found | `screens/backups.rs:223` |
+|  份备份 |  backups | `screens/backups.rs:232` |
+| 请先确认操作 | Confirm the operation first | `screens/backups.rs:234` |
+| 请选择要恢复的批次 | Select a batch to restore | `screens/backups.rs:237` |
+| 选择… | Choose… | `screens/backups.rs:273` |
+| 刷新 | Refresh | `screens/backups.rs:286` |
+| 媒体文件夹 | Media folder | `screens/backups.rs:292` |
+| 清理备份 | Clean up | `screens/backups.rs:318` |
+| 恢复 XMP | Restore XMP | `screens/backups.rs:318` |
+| 操作 | Action | `screens/backups.rs:332` |
+| 备份批次 | Backup batch | `screens/backups.rs:336` |
+| 全部批次 | All batches | `screens/backups.rs:342` |
+| 滚动列表查看更多批次。 | Scroll for more batches. | `screens/backups.rs:370` |
+| 将替换整份 XMP。当前版本有改动时会先备份，原备份仍保留。 | Replace complete sidecars. Changed versions are backed up first. The selected backups are kept. | `screens/backups.rs:392` |
+| 保留媒体和当前 XMP。即使原 XMP 已丢失，选中的备份也会永久删除。 | Media and current XMP files stay intact. Selected backups are deleted even if the original XMP is missing. | `screens/backups.rs:397` |
+| 找到 {n} 个批次，共 {m} 份备份 | (format!, written per language) | `screens/backups.rs:305` |
+| 确认从 {n} 份备份恢复 XMP | (fragment) | `screens/backups.rs:386` |
+| 确认永久删除 {n} 份备份 | (fragment) | `screens/backups.rs:387` |
+
 ## 媒体提取 extract
 
 | 中文 | English | Where |
@@ -343,9 +383,9 @@ example data.
 | 等{}种 | (format!, written per language) | `screens/extract.rs:351` |
 | {} 行 | (format!, written per language) | `screens/extract.rs:523` |
 | {} 个物种 | (format!, written per language) | `screens/extract.rs:527` |
-| {} 个位点 | (format!, written per language) | `screens/extract.rs:532` |
+| {} 个布设 | (format!, written per language) | `screens/extract.rs:632` |
 | … 另外 {hidden} 个 | (format!, written per language) | `screens/extract.rs:644` |
-| 来自 {} 个位点 | (format!, written per language) | `screens/extract.rs:702` |
+| 来自 {} 个布设 | (format!, written per language) | `screens/extract.rs:805` |
 | {files} 个文件，约 {} | (fragment) | `screens/extract.rs:440` |
 | {files} 个文件 | (fragment) | `screens/extract.rs:441` |
 | 雪豹 | (fragment) | `screens/extract.rs:489` |
@@ -360,50 +400,53 @@ example data.
 | --- | --- | --- |
 | 选择 | choose  | `screens/simple.rs:110` |
 | 不存在 |  does not exist | `screens/simple.rs:115` |
-| 选择或拖入一个文件夹 | Choose or drop a folder | `screens/simple.rs:147` |
-| 选择或拖入一个文件 | Choose or drop a file | `screens/simple.rs:148` |
-| 找不到这个位置 | This location does not exist | `screens/simple.rs:335` |
-| （可选） |  (optional) | `screens/simple.rs:372` |
-| 选择… | Choose… | `screens/simple.rs:389` |
-| 选项 | Options | `screens/simple.rs:467` |
-| 为媒体文件建立 XMP sidecar（已有的不改动），生成信息表单（用于数据检查）。 | Creates XMP sidecars for media files (existing ones are kept) and a table for checking the data. | `screens/simple.rs:543` |
-| 媒体文件夹 | Media folder | `screens/simple.rs:549` |
-| 把项目中的位点文件夹统一改名为「位点_<collection>」（小写），与位点表中的 deploymentID 一致。 | Renames the deployment folders in a project to <deployment>_<collection> in lower case, matching deploymentID in the deployments table. | `screens/simple.rs:585` |
-| 项目文件夹 | Project folder | `screens/simple.rs:591` |
-| 项目文件夹：其下是各<collection>文件夹，<collection>下是位点文件夹。 | The project folder: a folder per collection, with the deployment folders inside. | `screens/simple.rs:594` |
-| 先预览，不改名 | Preview only, rename nothing | `screens/simple.rs:602` |
-| 在运行日志里列出将要做的改名。 | Lists the renames in the run log. | `screens/simple.rs:603` |
-| 预览改名 | preview the renames | `screens/simple.rs:619` |
-| 将直接改名 | renames the folders | `screens/simple.rs:621` |
-| 有位点表时，把各位点的文件整理到统一的目录；没有时，把文件夹中的文件摊平到一个目录。 | With a deployments table, arranges each deployment's files into one layout; without, flattens a folder into one. | `screens/simple.rs:630` |
-| 项目或文件夹 | Project or folder | `screens/simple.rs:637` |
-| 位点表 | Deployments table | `screens/simple.rs:644` |
-| 提供 deployments.csv 时按位点对齐，否则摊平文件夹。 | With deployments.csv, aligns deployments; without, flattens the folder. | `screens/simple.rs:647` |
-| 文件类型 | File types | `screens/simple.rs:655` |
-| 媒体 | Media | `screens/simple.rs:657` |
-| 图片 | Images | `screens/simple.rs:658` |
-| 视频 | Videos | `screens/simple.rs:659` |
-| 移动而不是复制 | Move instead of copy | `screens/simple.rs:666` |
-| 保留第一层子文件夹（摊平时） | Keep the first subfolder (when flattening) | `screens/simple.rs:672` |
-| 先预览，不复制 | Preview only, copy nothing | `screens/simple.rs:681` |
-| 按原目录结构复制文件夹中的 XMP sidecar，用于备份或交给他人。 | Copies a folder's XMP sidecars, keeping the folder structure, for a backup or to hand over. | `screens/simple.rs:713` |
-| 删除文件夹（含子文件夹）中所有的 XMP sidecar。 | Deletes every XMP sidecar in a folder and its subfolders. | `screens/simple.rs:741` |
-| 文件夹 | Folder | `screens/simple.rs:747` |
-| 确认删除这些 XMP 文件 | Delete these XMP files | `screens/simple.rs:755` |
-| 元数据保存在 XMP 里，删除后无法恢复；可先用「XMP 导出」备份。 | The metadata lives in the XMP files and cannot be recovered; back it up with Export XMP first. | `screens/simple.rs:756` |
-| 这个文件夹里没有 XMP 文件 | there are no XMP files in this folder | `screens/simple.rs:769` |
-| 请先确认删除 | confirm the deletion first | `screens/simple.rs:775` |
-| 把 XMP sidecar 中的标签写入媒体文件，让不读取 XMP 的软件也能看到元数据。 | Writes the tags in the XMP sidecars into the media files, so software that ignores XMP sees the metadata too. | `screens/simple.rs:788` |
-| 同步文件夹中所有的 XMP，或用下面的表格只同步一部分。 | Syncs every XMP in the folder; or use a table below to sync some of them. | `screens/simple.rs:798` |
-| 表格 | Table | `screens/simple.rs:805` |
-| 只同步表格 path 列里的文件。 | Syncs only the files in the table's path column. | `screens/simple.rs:808` |
-| 文件夹和表格只选一个 | choose a folder or a table, not both | `screens/simple.rs:822` |
-| 选择文件夹或表格 | choose a folder or a table | `screens/simple.rs:827` |
-| 找到 {} 张图片、{} 个视频、{} 个 XMP | (format!, written per language) | `screens/simple.rs:343` |
-| 将删除 {} | (format!, written per language) | `screens/simple.rs:778` |
-| {} 个媒体文件 | (fragment) | `screens/simple.rs:534` |
-| {} 个 XMP 文件 | (fragment) | `screens/simple.rs:535` |
-| {} 个媒体文件，已有 {} 个 XMP | (fragment) | `screens/simple.rs:568` |
+| 选择或拖入一个文件夹 | Choose or drop a folder | `screens/simple.rs:150` |
+| 选择或拖入一个文件 | Choose or drop a file | `screens/simple.rs:151` |
+| 找不到这个位置 | This location does not exist | `screens/simple.rs:349` |
+| （可选） |  (optional) | `screens/simple.rs:386` |
+| 选择… | Choose… | `screens/simple.rs:400` |
+| 当前 Serval 总会生成信息表。更新 Serval 后可跳过已有 XMP。 | This Serval always writes a report. Update Serval to skip existing XMP files. | `screens/simple.rs:463` |
+| 选项 | Options | `screens/simple.rs:494` |
+| 为照片和视频补建缺失的 XMP 文件，保留已有文件。 | Create missing XMP sidecars for photos and videos. Existing files stay unchanged. | `screens/simple.rs:565` |
+| 媒体文件夹 | Media folder | `screens/simple.rs:571` |
+| 生成完整信息表 | Generate a full report | `screens/simple.rs:579` |
+| 汇总全部媒体的拍摄时间和 GPS。取消勾选可跳过已有 XMP，不生成表格。 | Include capture times and GPS for all media. Uncheck to skip existing XMP files and omit the report. | `screens/simple.rs:580` |
+| 把项目中的布设文件夹统一改名为「布设_<collection>」（小写），与布设表中的 deploymentID 一致。 | Renames the deployment folders in a project to <deployment>_<collection> in lower case, matching deploymentID in the deployments table. | `screens/simple.rs:617` |
+| 项目文件夹 | Project folder | `screens/simple.rs:623` |
+| 项目文件夹：其下是各<collection>文件夹，<collection>下是布设文件夹。 | The project folder: a folder per collection, with the deployment folders inside. | `screens/simple.rs:626` |
+| 先预览，不改名 | Preview only, rename nothing | `screens/simple.rs:634` |
+| 在运行日志里列出将要做的改名。 | Lists the renames in the run log. | `screens/simple.rs:635` |
+| 预览改名 | preview the renames | `screens/simple.rs:650` |
+| 将直接改名 | renames the folders | `screens/simple.rs:652` |
+| 有布设表时，把各布设的文件整理到统一的目录；没有时，把文件夹中的文件摊平到一个目录。 | With a deployments table, arranges each deployment's files into one layout; without, flattens a folder into one. | `screens/simple.rs:661` |
+| 项目或文件夹 | Project or folder | `screens/simple.rs:668` |
+| 布设表 | Deployments table | `screens/simple.rs:675` |
+| 提供 deployments.csv 时按布设对齐，否则摊平文件夹。 | With deployments.csv, aligns deployments; without, flattens the folder. | `screens/simple.rs:678` |
+| 文件类型 | File types | `screens/simple.rs:686` |
+| 媒体 | Media | `screens/simple.rs:688` |
+| 图片 | Images | `screens/simple.rs:689` |
+| 视频 | Videos | `screens/simple.rs:690` |
+| 移动而不是复制 | Move instead of copy | `screens/simple.rs:697` |
+| 保留第一层子文件夹（摊平时） | Keep the first subfolder (when flattening) | `screens/simple.rs:703` |
+| 先预览，不复制 | Preview only, copy nothing | `screens/simple.rs:712` |
+| 按原目录结构复制文件夹中的 XMP sidecar，用于备份或交给他人。 | Copies a folder's XMP sidecars, keeping the folder structure, for a backup or to hand over. | `screens/simple.rs:743` |
+| 删除文件夹（含子文件夹）中所有的 XMP sidecar。 | Deletes every XMP sidecar in a folder and its subfolders. | `screens/simple.rs:770` |
+| 文件夹 | Folder | `screens/simple.rs:776` |
+| 确认删除这些 XMP 文件 | Delete these XMP files | `screens/simple.rs:784` |
+| 元数据保存在 XMP 里，删除后无法恢复；可先用「XMP 导出」备份。 | The metadata lives in the XMP files and cannot be recovered; back it up with Export XMP first. | `screens/simple.rs:785` |
+| 这个文件夹里没有 XMP 文件 | there are no XMP files in this folder | `screens/simple.rs:797` |
+| 请先确认删除 | confirm the deletion first | `screens/simple.rs:803` |
+| 把 XMP sidecar 中的标签写入媒体文件，让不读取 XMP 的软件也能看到元数据。 | Writes the tags in the XMP sidecars into the media files, so software that ignores XMP sees the metadata too. | `screens/simple.rs:816` |
+| 同步文件夹中所有的 XMP，或用下面的表格只同步一部分。 | Syncs every XMP in the folder; or use a table below to sync some of them. | `screens/simple.rs:826` |
+| 表格 | Table | `screens/simple.rs:833` |
+| 只同步表格 path 列里的文件。 | Syncs only the files in the table's path column. | `screens/simple.rs:836` |
+| 文件夹和表格只选一个 | choose a folder or a table, not both | `screens/simple.rs:849` |
+| 选择文件夹或表格 | choose a folder or a table | `screens/simple.rs:854` |
+| 找到 {} 张图片、{} 个视频、{} 个 XMP | (format!, written per language) | `screens/simple.rs:357` |
+| 将删除 {} | (format!, written per language) | `screens/simple.rs:806` |
+| {} 个媒体文件 | (fragment) | `screens/simple.rs:556` |
+| {} 个 XMP 文件 | (fragment) | `screens/simple.rs:557` |
+| {} 个媒体文件，已有 {} 个 XMP | (fragment) | `screens/simple.rs:600` |
 
 ## 物种名替换 translate
 
@@ -463,13 +506,15 @@ example data.
 | 元数据同步 | Sync metadata | `screens/mod.rs:77` |
 | 媒体提取 | Copy media | `screens/mod.rs:78` |
 | XMP 导出 | Export XMP | `screens/mod.rs:79` |
+| XMP 备份 | XMP backups | `screens/mod.rs:99` |
+| 按批次清理备份，或将整份 XMP 恢复到写入前的状态。 | Clean up backups by batch or restore complete XMP sidecars to their previous state. | `screens/mod.rs:159` |
 | XMP 删除 | Remove XMP | `screens/mod.rs:80` |
 | 设置 | Settings | `screens/mod.rs:81` |
 | 按物种名录变更物种名称（例如中文名、学名）。 | Changes species names by a species list (e.g. to Chinese or scientific names). | `screens/mod.rs:129` |
 | 按表格修改 XMP 中的标签：按 xmp_update 列修改，或整表写入。 | Changes the tags in the XMP files from a table: by the xmp_update column, or the whole table. | `screens/mod.rs:133` |
 | 读取照片和视频中的标签，生成标签表（tags.csv）和物种统计。 | Reads species, individual and other tags from photos and videos into tags.csv and species counts. | `screens/mod.rs:137` |
 | 按标签筛选，把照片、视频和 XMP 一起复制到新文件夹。 | Copies the photos and videos you choose by tag, with their XMP, into a new folder. | `screens/mod.rs:141` |
-| 按时间间隔合并连续拍到的记录，统计每个位点、每个物种的独立捕获次数。 | Merges records close in time into independent captures and counts them per deployment and species. | `screens/mod.rs:145` |
+| 按时间间隔合并连续拍到的记录，统计每个布设、每个物种的独立捕获次数。 | Merges records close in time into independent captures and counts them per deployment and species. | `screens/mod.rs:170` |
 
 ## Table check and repair
 

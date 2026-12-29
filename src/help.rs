@@ -16,6 +16,7 @@ use std::path::PathBuf;
 fn text(screen: ScreenId) -> Option<&'static str> {
     use ScreenId::*;
     Some(match screen {
+        Transcode => include_str!("../help/zh/transcode.md"),
         Progress => include_str!("../help/zh/progress.md"),
         Observe => include_str!("../help/zh/observe.md"),
         Capture => include_str!("../help/zh/capture.md"),
@@ -27,9 +28,10 @@ fn text(screen: ScreenId) -> Option<&'static str> {
         XmpCopy => include_str!("../help/zh/xmp_copy.md"),
         Rename => include_str!("../help/zh/rename.md"),
         Align => include_str!("../help/zh/align.md"),
+        XmpBackups => include_str!("../help/zh/xmp_backups.md"),
         XmpRemove => include_str!("../help/zh/xmp_remove.md"),
         Translate => include_str!("../help/zh/translate.md"),
-        Settings => return None,
+        Settings | Redaction => return None,
     })
 }
 
@@ -46,9 +48,10 @@ fn commands(screen: ScreenId) -> &'static [&'static [&'static str]] {
         XmpCopy => &[&["xmp", "copy"]],
         Rename => &[&["rename"]],
         Align => &[&["align"]],
+        XmpBackups => &[&["xmp", "backup"]],
         XmpRemove => &[&["xmp", "remove"]],
         Translate => &[&["translate"]],
-        Settings => &[],
+        Settings | Redaction | Transcode => &[],
     }
 }
 

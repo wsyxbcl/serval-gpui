@@ -1,10 +1,10 @@
 # 重命名
 
-把项目中的位点文件夹统一改名为 `<deploymentName>_<collection>`（小写），与位点表中的 deploymentID 一致。（一般为数据管理团队使用）
+把项目中的布设文件夹统一改名为 `<deploymentName>_<collection>`（小写），与布设表中的 deploymentID 一致。（一般为数据管理团队使用）
 
 ## 输入
 
-- **项目文件夹**：其下是各 `<collection>` 文件夹，`<collection>` 下是位点文件夹（项目 / `<collection>` / 位点）。
+- **项目文件夹**：其下是各 `<collection>` 文件夹，`<collection>` 下是布设文件夹（项目 / `<collection>` / 布设）。
 - **先预览，不改名**（默认开启）：只在运行日志里列出将要做的改名。
 
 ## 输出

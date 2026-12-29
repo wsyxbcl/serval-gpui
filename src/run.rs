@@ -68,7 +68,7 @@ pub struct Run {
     /// The output folder this run (and the paused runs it continues) created, offered for deletion on cancel when
     /// the command only copies into it.
     pub created_output: Option<crate::run_dialogs::CreatedOutput>,
-    /// The folder the command writes into (its `-o`), for 打开输出文件夹.
+    /// The destination selected by the form, for 打开输出文件夹.
     pub output_dir: Option<PathBuf>,
     pub started: Instant,
     pub elapsed: Duration,
@@ -405,7 +405,12 @@ impl Run {
 pub fn plain_error(raw: &str) -> Option<&'static str> {
     let raw = raw.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| raw.contains(n));
-    Some(if has(&["os error 32", "being used by another process"]) {
+    Some(if has(&["backup list changed"]) {
+        t(
+            "备份清单有变化，未改动文件。请核对新清单后重新确认。",
+            "The backup list changed. No files were changed. Review the refreshed list and confirm again.",
+        )
+    } else if has(&["os error 32", "being used by another process"]) {
         t(
             "文件正被其他程序占用（例如在 Excel 中打开）。关闭后重新运行。",
             "A file is in use by another program (e.g. open in Excel). Close it and run again.",
@@ -442,7 +447,7 @@ pub fn plain_error(raw: &str) -> Option<&'static str> {
         )
     } else if has(&["deploymentid"]) {
         t(
-            "位点表中的 deploymentID 有误，应为「位点_<collection>」。可先用「重命名」统一文件夹名。",
+            "布设表中的 deploymentID 有误，应为「布设_<collection>」。可先用「重命名」统一文件夹名。",
             "A deploymentID in the deployments table is wrong; it should be <deployment>_<collection>. Rename can make the folder names match first.",
         )
     } else if has(&["columnnotfound", "unable to find column"]) || raw.starts_with("not found: \"")

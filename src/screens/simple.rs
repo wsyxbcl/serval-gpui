@@ -10,14 +10,17 @@ use super::form::{
 use crate::i18n::{Language, count, language, t};
 use crate::output;
 use crate::theme::TokensExt;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use crate::ui;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 /// Chinese and English.
@@ -66,7 +69,7 @@ pub struct Spec {
     pub paths: &'static [PathSpec],
     pub choices: &'static [ChoiceSpec],
     pub flags: &'static [FlagSpec],
-    /// The folder name under the output root (`serval_<name>`), when the command writes there.
+    /// The default folder name under the output root (`serval_<name>`), when the command writes there.
     pub output: Option<&'static str>,
     /// The first path, which the default output location is derived from.
     pub output_from: Option<&'static str>,
@@ -80,6 +83,8 @@ pub struct Values<'a> {
     choices: HashMap<&'static str, &'static str>,
     counts: &'a HashMap<&'static str, FolderCount>,
     pub output_dir: Option<PathBuf>,
+    valid: &'a HashMap<&'static str, bool>,
+    supports_incremental_init: bool,
 }
 
 impl Values<'_> {
@@ -108,18 +113,14 @@ impl Values<'_> {
         match self.path(spec.key) {
             None if spec.optional => Ok(()),
             None => Err(format!("{}{}", t("选择", "choose "), tr(spec.label))),
-            Some(path) => match spec.kind {
-                PathKind::Folder if !path.is_dir() => Err(format!(
+            Some(_) => match self.valid.get(spec.key) {
+                None => Err(t("正在检查路径…", "Checking path…").into()),
+                Some(false) => Err(format!(
                     "{}{}",
                     tr(spec.label),
                     t("不存在", " does not exist")
                 )),
-                PathKind::File(_) if !path.is_file() => Err(format!(
-                    "{}{}",
-                    tr(spec.label),
-                    t("不存在", " does not exist")
-                )),
-                _ => Ok(()),
+                Some(true) => Ok(()),
             },
         }
     }
@@ -132,7 +133,11 @@ pub struct SimpleForm {
     choices: HashMap<&'static str, usize>,
     counts: HashMap<&'static str, FolderCount>,
     custom_output: Option<PathBuf>,
-    generation: usize,
+    // Older Serval builds always produce the table. Keep the saved choice
+    // separate so switching programs does not overwrite it.
+    pub supports_incremental_init: bool,
+    valid: HashMap<&'static str, bool>,
+    scans: HashMap<&'static str, Arc<AtomicBool>>,
     /// Its command is running: the inputs are disabled (the app also blocks the mouse).
     pub locked: bool,
     _subscriptions: Vec<Subscription>,
@@ -167,7 +172,9 @@ impl SimpleForm {
             choices: spec.choices.iter().map(|c| (c.key, 0)).collect(),
             counts: HashMap::new(),
             custom_output: None,
-            generation: 0,
+            supports_incremental_init: true,
+            valid: HashMap::new(),
+            scans: HashMap::new(),
             locked: false,
             _subscriptions: subscriptions,
         }
@@ -184,7 +191,9 @@ impl SimpleForm {
     fn path(&self, key: &str, cx: &App) -> Option<PathBuf> {
         let value = self.inputs.get(key)?.read(cx).value();
         let value = value.trim();
-        (!value.is_empty()).then(|| PathBuf::from(value))
+        (!value.is_empty())
+            .then(|| std::path::absolute(value).ok())
+            .flatten()
     }
 
     pub fn set_path(
@@ -202,42 +211,90 @@ impl SimpleForm {
 
     /// Count a folder input a moment after typing stops.
     fn path_changed(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        if let Some(stop) = self.scans.remove(key) {
+            stop.store(true, Ordering::Relaxed);
+        }
         self.counts.remove(key);
+        self.valid.remove(key);
         cx.notify();
-        let is_folder = self
+        let Some(path) = self.path(key, cx) else {
+            return;
+        };
+        let folder = self
             .spec
             .paths
             .iter()
             .any(|p| p.key == key && p.kind == PathKind::Folder);
-        let Some(path) = self.path(key, cx).filter(|p| is_folder && p.is_dir()) else {
-            return;
-        };
-        self.generation += 1;
-        let generation = self.generation;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.scans.insert(key, stop.clone());
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let (path, valid) = cx
+                .background_executor()
+                .spawn(async move {
+                    let valid = if folder {
+                        path.is_dir()
+                    } else {
+                        path.is_file()
+                    };
+                    (path, valid)
+                })
+                .await;
+            if stop.load(Ordering::Relaxed)
+                || this
+                    .update(cx, |this, cx| {
+                        this.valid.insert(key, valid);
+                        cx.notify();
+                    })
+                    .is_err()
+                || !valid
+                || !folder
+            {
+                return;
+            }
+            let worker_stop = stop.clone();
             let counted = cx
                 .background_executor()
-                .spawn(async move { count_folder(&path) })
+                .spawn(async move { count_folder(&path, &worker_stop) })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation == generation {
+            if !stop.load(Ordering::Relaxed) {
+                let _ = this.update(cx, |this, cx| {
                     this.counts.insert(key, counted);
                     cx.notify();
-                }
-            });
+                });
+            }
         })
         .detach();
     }
 
-    fn output_root(&self, cx: &App) -> Option<PathBuf> {
-        if let Some(custom) = &self.custom_output {
-            return Some(custom.clone());
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        if locked {
+            for stop in self.scans.values() {
+                stop.store(true, Ordering::Relaxed);
+            }
         }
-        self.path(self.spec.output_from?, cx)
-            .map(|p| output::default_root(&p))
+        cx.notify();
+    }
+
+    fn output_name(&self) -> Option<&'static str> {
+        if self.supports_incremental_init && self.flags.get("info") == Some(&false) {
+            return None;
+        }
+        self.spec.output
+    }
+
+    fn output_dir(&self, cx: &App) -> Option<PathBuf> {
+        output::destination(
+            self.path(self.spec.output_from?, cx).as_deref(),
+            self.output_name()?,
+            self.custom_output.as_deref(),
+        )
     }
 
     pub fn plan(&self, cx: &App) -> Plan {
@@ -256,10 +313,9 @@ impl SimpleForm {
                 .map(|c| (c.key, c.options[self.choices[c.key]].1))
                 .collect(),
             counts: &self.counts,
-            output_dir: self.spec.output.and_then(|name| {
-                self.output_root(cx)
-                    .map(|root| output::command_dir(&root, name))
-            }),
+            valid: &self.valid,
+            supports_incremental_init: self.supports_incremental_init,
+            output_dir: self.output_dir(cx),
         };
         let checked = self
             .spec
@@ -267,11 +323,16 @@ impl SimpleForm {
             .iter()
             .try_for_each(|p| values.check_path(p));
         let (args, ready) = (self.spec.build)(&values);
-        let cwd = self
-            .output_root(cx)
-            .or_else(|| self.spec.paths.first().and_then(|p| self.path(p.key, cx)))
-            .and_then(|p| p.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf))
-            .unwrap_or_else(std::env::temp_dir);
+        let cwd = if let Some(key) = self.spec.output_from {
+            let custom = self.output_name().and(self.custom_output.as_deref());
+            output::working_dir(self.path(key, cx).as_deref(), custom)
+        } else {
+            self.spec
+                .paths
+                .first()
+                .and_then(|p| self.path(p.key, cx))
+                .unwrap_or_else(std::env::temp_dir)
+        };
         Plan {
             args,
             cwd,
@@ -325,12 +386,8 @@ impl SimpleForm {
         {
             return Some(help_line(tr(help), Tone::Quiet, cx));
         }
-        let path = self.path(spec.key, cx)?;
-        let missing = match spec.kind {
-            PathKind::Folder => !path.is_dir(),
-            PathKind::File(_) => !path.is_file(),
-        };
-        if missing {
+        self.path(spec.key, cx)?;
+        if !*self.valid.get(spec.key)? {
             return Some(help_line(
                 t("找不到这个位置", "This location does not exist"),
                 Tone::Danger,
@@ -374,22 +431,21 @@ impl Render for SimpleForm {
             inputs = inputs.child(accept_drop(
                 field_owned(label, cx)
                     .child(
-                        h_flex()
-                            .gap(tokens.px("space-2"))
+                        ui::field_row(cx)
+                            .child(div().flex_1().min_w_0().child(ui::text_input(
+                                &self.inputs[key],
+                                self.locked,
+                                cx,
+                            )))
                             .child(
-                                div().flex_1().child(
-                                    Input::new(&self.inputs[key])
-                                        .disabled(self.locked)
-                                        .large()
-                                        .bg(tokens.color("surface")),
-                                ),
-                            )
-                            .child(
-                                Button::new(("choose", i))
-                                    .label(t("选择…", "Choose…"))
-                                    .outline()
-                                    .large()
-                                    .on_click(cx.listener(move |_, _, window, cx| match kind {
+                                ui::outline_button(
+                                    ("choose", i),
+                                    t("选择…", "Choose…"),
+                                    self.locked,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    move |_, _, window, cx| match kind {
                                         PathKind::Folder => pick_folder(
                                             window,
                                             cx,
@@ -414,7 +470,8 @@ impl Render for SimpleForm {
                                                 )
                                             },
                                         ),
-                                    })),
+                                    },
+                                )),
                             ),
                     )
                     .children(self.found_line(path, cx)),
@@ -431,6 +488,7 @@ impl Render for SimpleForm {
                 key,
                 &labels,
                 self.choices[key],
+                cx,
                 move |index, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         this.choices.insert(key, index);
@@ -443,22 +501,34 @@ impl Render for SimpleForm {
             let mut flags = v_flex().gap(tokens.px("space-2"));
             for flag in spec.flags {
                 let key = flag.key;
+                let forced = key == "info" && !self.supports_incremental_init;
+                let help = if forced {
+                    Some((
+                        "当前 Serval 总会生成信息表。更新 Serval 后可跳过已有 XMP。",
+                        "This Serval always writes a report. Update Serval to skip existing XMP files.",
+                    ))
+                } else {
+                    flag.help
+                };
                 flags = flags.child(
                     v_flex()
-                        .gap(px(2.))
-                        .child(
-                            Checkbox::new(key)
-                                .label(tr(flag.label))
-                                .checked(self.flags[key])
-                                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                    this.flags.insert(key, *checked);
-                                    cx.notify();
-                                })),
-                        )
-                        .when_some(flag.help, |row, help| {
+                        .gap(px(0.))
+                        .child(ui::checkbox(
+                            key,
+                            tr(flag.label),
+                            forced || self.flags[key],
+                            forced || self.locked,
+                            cx,
+                            cx.listener(move |this, _, _, cx| {
+                                let next = !this.flags[key];
+                                this.flags.insert(key, next);
+                                cx.notify();
+                            }),
+                        ))
+                        .when_some(help, |row, help| {
                             row.child(
                                 div()
-                                    .pl(px(24.))
+                                    .pl(px(22.))
                                     .child(help_line(tr(help), Tone::Quiet, cx)),
                             )
                         }),
@@ -466,10 +536,10 @@ impl Render for SimpleForm {
             }
             inputs = inputs.child(field(t("选项", "Options"), cx).child(flags));
         }
-        let output_card = spec.output.map(|_| {
-            let root = self.output_root(cx);
+        let output_card = self.output_name().map(|_| {
+            let dir = self.output_dir(cx);
             card(cx).child(output_field(
-                root.as_deref(),
+                dir.as_deref(),
                 self.custom_output.is_some(),
                 cx,
                 |this: &mut Self, path, cx| {
@@ -536,8 +606,8 @@ fn files_line(found: Option<FolderCount>, sidecars: bool) -> String {
 pub static XMP_INIT: Spec = Spec {
     key: "xmp_init",
     summary: (
-        "为媒体文件建立 XMP sidecar（已有的不改动），生成信息表单（用于数据检查）。",
-        "Creates XMP sidecars for media files (existing ones are kept) and a table for checking the data.",
+        "为照片和视频补建缺失的 XMP 文件，保留已有文件。",
+        "Create missing XMP sidecars for photos and videos. Existing files stay unchanged.",
     ),
     paths: &[PathSpec {
         key: "dir",
@@ -547,11 +617,22 @@ pub static XMP_INIT: Spec = Spec {
         help: None,
     }],
     choices: &[],
-    flags: &[],
+    flags: &[FlagSpec {
+        key: "info",
+        label: ("生成完整信息表", "Generate a full report"),
+        help: Some((
+            "汇总全部媒体的拍摄时间和 GPS。取消勾选可跳过已有 XMP，不生成表格。",
+            "Include capture times and GPS for all media. Uncheck to skip existing XMP files and omit the report.",
+        )),
+        default: true,
+    }],
     output: Some("init"),
     output_from: Some("dir"),
     build: |v| {
         let mut args = vec!["xmp".into(), "init".into()];
+        if v.supports_incremental_init && v.flag("info") {
+            args.push("--info".into());
+        }
         if let Some(out) = &v.output_dir {
             args.extend(["-o".into(), out.to_string_lossy().into()]);
         }
@@ -577,7 +658,7 @@ pub static XMP_INIT: Spec = Spec {
 pub static RENAME: Spec = Spec {
     key: "rename",
     summary: (
-        "把项目中的位点文件夹统一改名为「位点_<collection>」（小写），与位点表中的 deploymentID 一致。",
+        "把项目中的布设文件夹统一改名为「布设_<collection>」（小写），与布设表中的 deploymentID 一致。",
         "Renames the deployment folders in a project to <deployment>_<collection> in lower case, matching deploymentID in the deployments table.",
     ),
     paths: &[PathSpec {
@@ -586,7 +667,7 @@ pub static RENAME: Spec = Spec {
         kind: PathKind::Folder,
         optional: false,
         help: Some((
-            "项目文件夹：其下是各<collection>文件夹，<collection>下是位点文件夹。",
+            "项目文件夹：其下是各<collection>文件夹，<collection>下是布设文件夹。",
             "The project folder: a folder per collection, with the deployment folders inside.",
         )),
     }],
@@ -621,7 +702,7 @@ pub static RENAME: Spec = Spec {
 pub static ALIGN: Spec = Spec {
     key: "align",
     summary: (
-        "有位点表时，把各位点的文件整理到统一的目录；没有时，把文件夹中的文件摊平到一个目录。",
+        "有布设表时，把各布设的文件整理到统一的目录；没有时，把文件夹中的文件摊平到一个目录。",
         "With a deployments table, arranges each deployment's files into one layout; without, flattens a folder into one.",
     ),
     paths: &[
@@ -634,11 +715,11 @@ pub static ALIGN: Spec = Spec {
         },
         PathSpec {
             key: "deploy_table",
-            label: ("位点表", "Deployments table"),
+            label: ("布设表", "Deployments table"),
             kind: PathKind::File("csv"),
             optional: true,
             help: Some((
-                "提供 deployments.csv 时按位点对齐，否则摊平文件夹。",
+                "提供 deployments.csv 时按布设对齐，否则摊平文件夹。",
                 "With deployments.csv, aligns deployments; without, flattens the folder.",
             )),
         },
@@ -647,17 +728,21 @@ pub static ALIGN: Spec = Spec {
         key: "type",
         label: ("文件类型", "File types"),
         options: &[
-            (("媒体", "Media"), "media"),
-            (("图片", "Images"), "image"),
-            (("视频", "Videos"), "video"),
-            (("XMP", "XMP"), "xmp"),
+            (("仅媒体", "Media only"), "media"),
+            (("仅图片", "Images only"), "image"),
+            (("仅视频", "Videos only"), "video"),
+            (("仅 XMP", "XMP only"), "xmp"),
+            (("媒体 + XMP", "Media + XMP"), "all"),
         ],
     }],
     flags: &[
         FlagSpec {
             key: "move",
             label: ("移动而不是复制", "Move instead of copy"),
-            help: None,
+            help: Some((
+                "选「媒体 + XMP」可配对整理，也会处理单独的 XMP。仅移动媒体会把 XMP 留在原处。",
+                "Media + XMP keeps pairs together and includes orphan XMP files. Moving media alone leaves XMP behind.",
+            )),
             default: false,
         },
         FlagSpec {
@@ -696,7 +781,16 @@ pub static ALIGN: Spec = Spec {
             args.extend(["-o".into(), out.to_string_lossy().into()]);
         }
         args.extend(v.path_arg("dir"));
-        (args, Ok(files_line(v.count("dir"), false)))
+        let found = v.count("dir");
+        let summary = match (v.choice("type"), found) {
+            (_, None) => String::new(),
+            ("image", Some(f)) => format!("{} {}", count(f.images), t("张图片", "images")),
+            ("video", Some(f)) => format!("{} {}", count(f.videos), t("个视频", "videos")),
+            ("xmp", _) => files_line(found, true),
+            ("all", _) => format!("{} · {}", files_line(found, false), files_line(found, true)),
+            _ => files_line(found, false),
+        };
+        (args, Ok(summary))
     },
 };
 

@@ -234,15 +234,156 @@ mod tests {
 
     #[test]
     fn every_theme_key_has_a_colour_in_both_appearances() {
+        const EXTRA_COLOR_TOKENS: &[&str] = &[
+            "preview-canvas",
+            "segmented-active-bg",
+            "segmented-active-fg",
+            "segmented-hover-bg",
+            "progress-track",
+            "progress-bar",
+            "success-soft",
+            "warning-soft",
+            "danger-soft",
+            "info-soft",
+        ];
+        const LAYOUT_TOKENS: &[&str] = &[
+            "window-default-w",
+            "window-default-h",
+            "window-min-w",
+            "window-min-h",
+            "sidebar-w",
+            "content-max-w",
+            "split-panel-w",
+            "titlebar-h",
+            "runbar-h",
+            "field-h",
+        ];
         for dark in [false, true] {
             let tokens = Tokens::parse(dark);
             for (_, token) in THEME_KEYS {
                 tokens.color(token);
+            }
+            for token in EXTRA_COLOR_TOKENS {
+                tokens.color(token);
+            }
+            for token in LAYOUT_TOKENS {
+                tokens.px(token);
             }
         }
         assert_ne!(
             Tokens::parse(false).resolve("primary"),
             Tokens::parse(true).resolve("primary")
         );
+    }
+
+    fn parse_rgba(hex: &str) -> (f64, f64, f64, f64) {
+        let digits = hex.trim_start_matches('#');
+        let value = u32::from_str_radix(digits, 16).expect("valid hex colour");
+        match digits.len() {
+            6 => (
+                ((value >> 16) & 0xff) as f64 / 255.0,
+                ((value >> 8) & 0xff) as f64 / 255.0,
+                (value & 0xff) as f64 / 255.0,
+                1.0,
+            ),
+            8 => (
+                ((value >> 24) & 0xff) as f64 / 255.0,
+                ((value >> 16) & 0xff) as f64 / 255.0,
+                ((value >> 8) & 0xff) as f64 / 255.0,
+                (value & 0xff) as f64 / 255.0,
+            ),
+            _ => panic!("unexpected hex length: {hex}"),
+        }
+    }
+
+    fn composite(fg: (f64, f64, f64, f64), bg: (f64, f64, f64)) -> (f64, f64, f64) {
+        let a = fg.3;
+        (
+            fg.0 * a + bg.0 * (1.0 - a),
+            fg.1 * a + bg.1 * (1.0 - a),
+            fg.2 * a + bg.2 * (1.0 - a),
+        )
+    }
+
+    fn relative_luminance((r, g, b): (f64, f64, f64)) -> f64 {
+        let linear = |c: f64| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    fn contrast_ratio(fg: (f64, f64, f64), bg: (f64, f64, f64)) -> f64 {
+        let l1 = relative_luminance(fg);
+        let l2 = relative_luminance(bg);
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn semantic_pairs_meet_wcag_contrast() {
+        // Normal body / label / status text pairs must meet WCAG 2.1 AA (4.5:1).
+        const TEXT_PAIRS: &[(&str, &str)] = &[
+            ("foreground", "background"),
+            ("foreground", "surface"),
+            ("foreground", "sidebar"),
+            ("foreground", "sidebar-active"),
+            ("foreground", "muted"),
+            ("muted-foreground", "background"),
+            ("muted-foreground", "surface"),
+            ("muted-foreground", "muted"),
+            ("sidebar-foreground", "sidebar"),
+            ("primary-foreground", "primary"),
+            ("primary-foreground", "primary-hover"),
+            ("accent", "background"),
+            ("accent", "surface"),
+            ("segmented-active-fg", "segmented-active-bg"),
+            ("success", "background"),
+            ("success", "surface"),
+            ("success", "success-soft"),
+            ("warning", "background"),
+            ("warning", "surface"),
+            ("warning", "warning-soft"),
+            ("danger", "background"),
+            ("danger", "surface"),
+            ("danger", "danger-soft"),
+        ];
+        // Placeholders and non-text UI indicators must meet WCAG 2.1 AA UI contrast (3.0:1).
+        const UI_PAIRS: &[(&str, &str)] = &[
+            ("subtle-foreground", "background"),
+            ("subtle-foreground", "surface"),
+            ("ring", "background"),
+            ("ring", "surface"),
+            ("accent", "sidebar"),
+            ("progress-bar", "progress-track"),
+        ];
+
+        for (dark, mode) in [(false, "light"), (true, "dark")] {
+            let tokens = Tokens::parse(dark);
+            let surface = parse_rgba(&tokens.resolve("surface"));
+            let surface_rgb = (surface.0, surface.1, surface.2);
+
+            let check = |pairs: &[(&str, &str)], min_ratio: f64| {
+                for &(fg_name, bg_name) in pairs {
+                    let bg_raw = parse_rgba(&tokens.resolve(bg_name));
+                    let bg_rgb = composite(bg_raw, surface_rgb);
+                    let fg_raw = parse_rgba(&tokens.resolve(fg_name));
+                    let fg_rgb = composite(fg_raw, bg_rgb);
+                    let ratio = contrast_ratio(fg_rgb, bg_rgb);
+                    assert!(
+                        ratio >= min_ratio,
+                        "{mode}: --{fg_name} ({}) on --{bg_name} ({}) has contrast {ratio:.2}:1 (< {min_ratio:.1}:1)",
+                        tokens.resolve(fg_name),
+                        tokens.resolve(bg_name),
+                    );
+                }
+            };
+
+            check(TEXT_PAIRS, 4.5);
+            check(UI_PAIRS, 3.0);
+        }
     }
 }

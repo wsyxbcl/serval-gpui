@@ -17,7 +17,7 @@ on top of Serval. Waxbill now **chooses**; other tools **show**:
   decodes photos and plays MP4/MOV. Its review panel is Caracal's work.
 - **The file manager** shows a chosen set as a folder (Windows first: Explorer thumbnails, Photos, the system
   player).
-- **Serval** writes: an edited table goes back into the XMP files with `xmp write`.
+- **Serval** writes downloaded tables with `xmp write`. Direct [Caracal submissions](caracal-bridge.md) use `xmp set` after a native preview.
 
 The table is the working document; the XMP files are updated deliberately, with a preview.
 
@@ -25,8 +25,7 @@ The table is the working document; the XMP files are updated deliberately, with 
 
 - **Table**: a tags.csv from 标签读取. One quiet line: rows,
   files, species, date range. The table is remembered.
-- **Choice** (挑选, its own card): species as checkboxes with counts (faceted under the rating), rating as a
-  segmented control (全部 / ≥ 3 / ≥ 4 / 5, as in 媒体提取). 反选 and 清空 above the list, so leaving out a tag
+- **Choice** (挑选, its own card): species as checkboxes with counts (faceted under the rating), ratings 1–5 as independent checkboxes, as in 媒体提取. No rating selected allows every rating. 反选 and 清空 above the list, so leaving out a tag
   (Blank, say) is two clicks. The line below says how many files (and videos) are
   chosen. It feeds both the review folder and Caracal; 应用表格到文件 takes the whole table.
 - **Three ways out**, one card each, no run bar:
@@ -35,7 +34,10 @@ The table is the working document; the XMP files are updated deliberately, with 
      rows (every row of each chosen file, in table order, the header as read, UTF-8 with a BOM) are saved next to
      the table as `<table>_<date>_<species>.csv` (`_2`, … rather than overwrite; next to the table so relative
      paths still lead to the media, and the media's folder need not be writable) and that table is opened, so a large
-     table loads only what the user wants to look at. With nothing chosen, the whole table. A page cannot open
+     table loads only what the user wants to look at. With no filters, open the whole table. If active filters match no files, show zero and disable opening.
+     Load and summarise tables off the UI thread. Ignore unrecognised dates in the range, keep
+     every readable record. Share one cached selection between actions. Build subsets in the
+     background and ignore stale results after input changes, including progress subfolders. A page cannot open
      a file from its path; the path is a hint: Caracal finds the table inside a folder the user granted before,
      or names the file to pick. The fragment never leaves the browser; nothing is copied to the clipboard, and
      Caracal is not bundled. The user reviews, edits and exports tags.csv. (W19 would load both without

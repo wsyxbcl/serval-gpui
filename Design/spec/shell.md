@@ -8,54 +8,61 @@ States: [`boards/shell.html`](../boards/shell.html). Proposal [W05](decisions.md
 - One main window, default `--window-default-w` × `--window-default-h`, minimum `--window-min-w` ×
   `--window-min-h`. Size and position are restored on the next launch.
 - Title bar (`--titlebar-h`): the brand mark and "Waxbill" on the left; on the right the Serval status pill and
-  the settings button. The pill is the only place Serval's state is shown outside Settings:
+  a contextual `? 帮助` button (shown whenever the active screen has help text, replacing the duplicate top-right
+  settings icon). The pill is the only place Serval's state is shown outside Settings:
   ready (`Serval 0.8.0`, green dot), missing or unsupported (red); "update available" (amber) comes with the
   download server ([settings §1](settings.md#1-delivering-serval)). Clicking it opens Settings.
 - No About window: version, licence and source link are at the bottom of Settings.
 
 ## 2. Sidebar
 
-Commands grouped by kind of work. Labels are the task, not the CLI name:
+Three clean primary groups (no step numbers, no emojis) plus a collapsible **更多维护工具** drawer for low-frequency maintenance utilities; Settings stays pinned at the bottom:
 
 | Group | Item | Serval command |
 | --- | --- | --- |
-| 数据分析 Data analysis | 标签读取 Read tags | `observe` |
-| | 独立捕获 Independent captures | `capture` |
-| | 查看媒体 View media (was 浏览与精选) | `xmp get`, `xmp set`, `xmp write` ([browse](browse.md)) |
-| 元数据 Metadata | XMP 初始化 Initialise XMP | `xmp init` |
-| | XMP 更新 Update XMP (was 元数据更新) | `xmp update`, `xmp write` |
-| | 元数据同步 Sync metadata | `xmp sync` |
-| 文件导出 Export | 媒体提取 Extract media | `extract` |
-| | XMP 导出 Export XMP | `xmp copy` |
-| 数据整理 Data wrangling | 重命名 Rename | `rename` |
+| 数据准备 Data prep | XMP 初始化 Initialise XMP | `xmp init` |
+| | 重命名 Rename | `rename` |
 | | 路径对齐 Align paths | `align` |
-| 工具 Tools | XMP 删除 Remove XMP | `xmp remove` |
+| 标签与核查 Tagging & review | 标签读取 Read tags | `observe` |
+| | 标注进度 Progress | `observe` (incremental) |
+| | 查看媒体 View media | `xmp get`, `xmp set`, `xmp write` ([browse](browse.md)) |
+| | XMP 更新 Update XMP | `xmp update`, `xmp write` |
+| 统计与交付 Analysis & delivery | 独立捕获 Independent captures | `capture` |
+| | 媒体提取 Extract media | `extract` |
+| | 媒体脱敏 Media redaction | Local JPEG/MP4 metadata & picture redaction (Split Workspace) |
+| 更多维护工具 (collapsible) | 媒体转码 Convert media | Local AVI and MOV to MP4 ([conversion](transcode.md)) |
+| | 元数据同步 Sync metadata | `xmp sync` |
 | | 物种名替换 Translate species | `translate` |
-| | (later) 数据脱敏 Anonymise data, 添加水印 Watermark, Agent | — |
+| | XMP 导出 Export XMP | `xmp copy` |
+| | XMP 备份 XMP backups | `xmp backup` ([backup batches](run.md#backup-batches)) |
+| | XMP 删除 Remove XMP | `xmp remove` |
 | (bottom) | 设置 Settings | |
 
-- Order and names from the 2026-10-14 review. The groups scroll on a short window; Settings stays at the bottom.
+- The collapsible maintenance drawer expands automatically if one of its screens is active.
 - Scrollbars (page, sidebar, log) appear wherever the content does not fit, in a softened coral
-  (`--scrollbar-thumb`, the full bill on hover); areas that fit show none. (2026-10-15)
-- Width `--sidebar-w`. The selected item has the `--sidebar-active` fill and a 3px `--accent` marker.
+  (`--scrollbar-thumb`, the full bill on hover); areas that fit show none.
+- Width `--sidebar-w`. The selected item has the `--sidebar-active` fill and an unclipped 3px `--accent` left bar.
 - A running command shows a small spinner next to its item, so the user can look at other screens meanwhile.
   Only one command runs at a time; Run on another screen is disabled with "其他命令正在运行".
-- `tags2img` is not listed (a digiKam helper used rarely); it can be added under Tools if needed.
 
-## 3. Screen anatomy
+## 3. Screen anatomy & Layout archetypes
 
-Every command screen, top to bottom:
+Waxbill uses two layout archetypes defined by `ui::PageLayout`:
 
-1. Title (`--text-xl`) and one sentence saying what the command produces, with a Help link that opens the
-   command's help (from `serval <cmd> --help`, localised where available).
-2. Result area (only after a run): see [run §3](run.md#3-results).
-3. Form in cards: inputs first, then options, then output location, then "高级选项" collapsed.
-4. Run bar (sticky, `--runbar-h`): status line, the terminal command (one line, monospace, truncated in the
-   middle), "复制命令", and the one primary button. See [run §1](run.md#1-run-bar).
+1. **`CenteredForm` (all command forms, Progress, Browse, Settings)**:
+   - Single-column content centered via `ui::centered_stage` (`max-w: --content-max-w`, `920px`) with no redundant right-side summary panel.
+   - Lightweight F2 hairline top-bordered sections (`ui::section`) without step numbers.
+   - Sticky bottom Run Bar (`--runbar-h`) whose inner content aligns to the same `--content-max-w` (`920px`) center axis.
+2. **`SplitWorkspace` (Media Redaction only — screens with a live visual canvas)**:
+   - Left scrollable control rail (`--split-panel-w`, `380px`) + right elastic live preview & draw canvas (`--preview-canvas`).
+   - Picture controls and named regions stay in the scrollable rail. Drawing instructions and
+     selection values stay outside the frame. See [picture regions](redaction.md).
+   - Full-width unified bottom Run Bar (`导出媒体副本` as the sole primary button, `FFmpeg 目录…` as secondary).
 
 Rules:
 
-- One primary button per screen, always in the run bar. Nothing else on the screen uses `--primary` fill.
+- **Strictly one primary button per screen**, always in the bottom run bar. Multi-select toggles use `ui::chip`; exclusive short sets use `ui::segmented`; nothing else uses `--primary` fill.
+- Inline keyboard shortcut badges inside primary buttons use translucent `ui::shortcut_kbd` instead of solid white outlines.
 - Controls say what they are: radio buttons for exclusive choices, checkboxes for independent flags, a
   segmented control for short exclusive sets (≤ 4 options), a text field with a unit for numbers.
 - Paths: a field plus "选择…"; folders can be dropped onto the field. A path that does not exist or has the
@@ -83,3 +90,5 @@ Rules:
 - 帮助 (or F1) opens a panel on the right with the screen's text (`help/zh/<screen>.md`: one line on what it does,
   输入, 输出, 注意) and, on request, Serval's own `--help` for the command. English shows the Chinese text with a
   note until English texts exist. (2026-10-16)
+
+Read tags exposes an optional GPS checkbox when the selected Serval advertises `observe --gps`. It starts unchecked and applies to either media or sidecars, including CSV input lists.

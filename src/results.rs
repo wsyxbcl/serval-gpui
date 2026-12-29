@@ -136,11 +136,14 @@ pub fn warning_list(run: &Run, cx: &App) -> Option<Div> {
 
 /// One row per file or folder the run produced, with "打开".
 pub fn output_list(run: &Run, cx: &App) -> Option<Div> {
-    if run.outputs.is_empty() {
+    // XMP copy reports counts without emitting individual output events.
+    let folder = run.output_folder();
+    if run.outputs.is_empty()
+        && (folder.is_none() || run.outcome != Outcome::Finished || run.is_preview())
+    {
         return None;
     }
     let tokens = cx.tokens();
-    let folder = run.output_folder();
     Some(
         v_flex()
             .gap(tokens.px("space-1"))
@@ -260,7 +263,7 @@ pub fn log(
                 // The page only gets the wheel once the log is at its top or bottom: GPUI scrolls every area
                 // under the pointer, and the page moving with it would carry the log away while reading.
                 div()
-                    .on_scroll_wheel(move |event, window, cx| {
+                    .on_scroll(move |event, window, cx| {
                         let dy = event.delta.pixel_delta(window.line_height()).y;
                         let (offset, max) = (at_edge.offset().y, at_edge.max_offset().y);
                         let room = if dy < px(0.) {
@@ -302,7 +305,7 @@ mod tests {
     use gpui_kit::component::v_flex;
     use gpui_kit::{
         Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollDelta,
-        ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _, TestAppContext,
+        ScrollEvent, StatefulInteractiveElement as _, Styled as _, TestAppContext,
         VisualTestContext, Window, div, point, px,
     };
 
@@ -354,7 +357,7 @@ mod tests {
             let before = offset(cx);
             let page = cx.debug_bounds("above").unwrap().top();
             let line = cx.debug_bounds("log-line-5").unwrap();
-            cx.simulate_event(ScrollWheelEvent {
+            cx.simulate_event(ScrollEvent {
                 position: line.center(),
                 delta,
                 ..Default::default()
@@ -381,7 +384,7 @@ mod tests {
         // At the bottom of the log, the wheel scrolls the page again.
         let line = cx.debug_bounds("log-line-5").unwrap();
         for _ in 0..2 {
-            cx.simulate_event(ScrollWheelEvent {
+            cx.simulate_event(ScrollEvent {
                 position: line.center(),
                 delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
                 ..Default::default()

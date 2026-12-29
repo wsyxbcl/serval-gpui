@@ -15,6 +15,9 @@ thing that writes data; Waxbill only reads (and writes repaired copies on reques
 - Folder inputs (observe, align, xmp init/sync/copy/remove, rename) are walked with the same ignore rules as
   Serval, counting images, videos and XMP files ("找到 12,480 张图片、1,302 个视频 · 92% 有 XMP"). On a NAS this
   can take a while; the count updates as it goes and never blocks the form.
+- Align defaults to media only. Images, videos and XMP each select just that type. Media + XMP
+  uses `-t all`, pairs sidecars with media and includes orphan sidecars. Show counts for the
+  selected types and keep the preview enabled by default.
 - A changed file on disk (modified time) is read again when the screen is shown.
 
 ## 2. Table check and repair
@@ -39,15 +42,30 @@ rows are not built yet.
 
 ## 3. Choosing from real values
 
-- **Extract**: species (and individuals, events, custom values when that tab is chosen) as a searchable list with
-  counts and bars, sorted by count; rating as a segmented control; deployments and a date range from the data.
-  Counts are faceted: each list shows counts under the other choices. Choices on species, individual, rating,
-  event and custom become Serval's filter expression (shown in the command); deployments or a date range add a
-  subset table: Waxbill writes the chosen rows to `selection_<time>.csv` in the output folder (kept as a record
-  of what was extracted) and runs `serval extract selection_<time>.csv -f path -v ALL_VALUES`. No Serval change is
-  needed. With `--rename`, names are built from the rows in the subset, i.e. the matched tags. The advanced filter text stays available for users who want it.
-- **Capture**: the deployment level picker counts distinct deployments at each level; the screen lists the
-  deployments found with their record counts and date ranges, so a wrong level is obvious.
+- **Extract** offers species and independent ratings 1–5. Empty ratings allow every score
+  including unrated files. Match any selected species and any selected rating. Use numeric
+  ranges so decimal spellings such as `3.0` match. Browse passes its exact selections through.
+  Advanced mode sends one expression to Serval as `-f advanced -v <expression>`. Hide the
+  ordinary filters and local match estimates while Serval owns expression evaluation.
+  An explicit Extract all checkbox sends `-f path -v ALL_VALUES` for media, including untagged
+  files. In either whole-event mode it sends `--unit event -f event -v ALL_VALUES` for all
+  numbered events. Hide ordinary filters while checked. Never infer this choice from empty
+  filters or carry it to a new table. Failed reads remain excluded.
+  Compute dates and deployment counts once when loading the table. Compute matches in the
+  background. Allow running once counts are ready and cancel obsolete size estimates.
+  Long lists only render visible rows. Reset the search when switching tables or search domains.
+  Resolve relative input paths from the CSV folder for both sizing and execution. Changing the
+  output destination must not change which media are copied. For relative paths, tell users to run
+  the copied command from the CSV directory. Count one copy per path and
+  sanitised species folder when grouping by species. Include each copy in the size estimate.
+- Keep preview work and filesystem probes out of render and plan. Check CSV encoding and delimiters
+  without collecting all rows. Capture counts paths per parent with row weights. Cancel outdated
+  folder scans on input changes and before launching Serval.
+- For XMP Update, compute the preview once per table and field on a worker. Whole-table writes
+  require a successful Serval dry run for the current settings. Translate retains species counts
+  instead of the source rows. Do not enable Run while a preview is pending.
+- **Capture** lists deployments and their row counts from deploymentID or the selected directory level.
+  Skipped rows and repeated folder names are called out before running (questions.md §2).
 - **Translate**: from/to are chosen from the taglist's header; before the run, the species in the table that the
   taglist cannot translate are listed (missing vs. present with an empty translation) and block Run.
 - **XMP update**: a preview groups the `xmp_update` rows per change (old → new, file count), marks conflicting

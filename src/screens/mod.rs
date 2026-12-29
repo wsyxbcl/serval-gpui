@@ -1,5 +1,6 @@
 //! The screens in the sidebar (Design/spec/shell.md §2) and what every command screen provides to the shell.
 
+pub mod backups;
 pub mod capture;
 pub mod extract;
 pub mod form;
@@ -19,6 +20,8 @@ pub enum ScreenId {
     XmpInit,
     Browse,
     Progress,
+    Redaction,
+    Transcode,
     Observe,
     Capture,
     Translate,
@@ -26,29 +29,44 @@ pub enum ScreenId {
     XmpSync,
     Extract,
     XmpCopy,
+    XmpBackups,
     XmpRemove,
     Settings,
 }
 
-/// Sidebar groups, in order. Settings sits at the bottom, outside the groups.
-pub fn groups() -> [(&'static str, &'static [ScreenId]); 5] {
+/// Primary sidebar groups (no artificial step numbers or emoji). Settings sits at the bottom.
+pub fn groups() -> [(&'static str, &'static [ScreenId]); 3] {
     use ScreenId::*;
     [
-        (t("数据分析", "Data analysis"), &[Observe, Capture, Browse]),
-        (t("元数据", "Metadata"), &[XmpInit, XmpUpdate, XmpSync]),
-        (t("文件导出", "Export"), &[Extract, XmpCopy]),
-        (t("数据整理", "Data wrangling"), &[Rename, Align]),
-        (t("工具", "Tools"), &[Progress, XmpRemove, Translate]),
+        (t("数据准备", "Prepare"), &[XmpInit, Rename, Align]),
+        (
+            t("标签与核查", "Tags & review"),
+            &[Observe, Progress, Browse, XmpUpdate],
+        ),
+        (
+            t("统计与交付", "Analysis & export"),
+            &[Capture, Extract, Redaction],
+        ),
+    ]
+}
+
+/// Lower-frequency maintenance tools tucked behind a collapsible disclosure in the sidebar.
+pub fn maintenance_items() -> &'static [ScreenId] {
+    use ScreenId::*;
+    &[
+        Transcode, XmpSync, Translate, XmpCopy, XmpBackups, XmpRemove,
     ]
 }
 
 impl ScreenId {
-    const ALL: [ScreenId; 14] = [
+    const ALL: [ScreenId; 17] = [
         ScreenId::Rename,
         ScreenId::Align,
         ScreenId::XmpInit,
         ScreenId::Browse,
         ScreenId::Progress,
+        ScreenId::Redaction,
+        ScreenId::Transcode,
         ScreenId::Observe,
         ScreenId::Capture,
         ScreenId::Translate,
@@ -56,6 +74,7 @@ impl ScreenId {
         ScreenId::XmpSync,
         ScreenId::Extract,
         ScreenId::XmpCopy,
+        ScreenId::XmpBackups,
         ScreenId::XmpRemove,
         ScreenId::Settings,
     ];
@@ -71,6 +90,8 @@ impl ScreenId {
             Rename => t("重命名", "Rename"),
             Align => t("路径对齐", "Align paths"),
             XmpInit => t("XMP 初始化", "Initialise XMP"),
+            Transcode => t("媒体转码", "Convert media"),
+            Redaction => t("媒体脱敏", "Media redaction"),
             Progress => t("标注进度", "Labeling progress"),
             Browse => t("查看媒体", "View media"),
             Observe => t("标签读取", "Read tags"),
@@ -80,6 +101,7 @@ impl ScreenId {
             XmpSync => t("元数据同步", "Sync metadata"),
             Extract => t("媒体提取", "Copy media"),
             XmpCopy => t("XMP 导出", "Export XMP"),
+            XmpBackups => t("XMP 备份", "XMP backups"),
             XmpRemove => t("XMP 删除", "Remove XMP"),
             Settings => t("设置", "Settings"),
         }
@@ -91,7 +113,9 @@ impl ScreenId {
             Rename => IconName::Pencil,
             Align => IconName::ArrowRightLeft,
             XmpInit => IconName::Plus,
-            Progress => IconName::ScanSearch,
+            Transcode => IconName::ArrowRightLeft,
+            Redaction => IconName::EyeOff,
+            Progress => IconName::CircleCheck,
             Browse => IconName::LayoutGrid,
             Observe => IconName::ScanSearch,
             Capture => IconName::Timer,
@@ -100,8 +124,16 @@ impl ScreenId {
             XmpSync => IconName::ArrowLeftRight,
             Extract => IconName::Download,
             XmpCopy => IconName::Copy,
+            XmpBackups => IconName::ArchiveRestore,
             XmpRemove => IconName::Trash,
             Settings => IconName::Settings,
+        }
+    }
+
+    pub fn layout(self) -> crate::ui::PageLayout {
+        match self {
+            ScreenId::Redaction => crate::ui::PageLayout::SplitWorkspace,
+            _ => crate::ui::PageLayout::CenteredForm,
         }
     }
 }
@@ -110,7 +142,7 @@ impl ScreenId {
 /// thing still missing.
 pub struct Plan {
     pub args: Vec<String>,
-    /// Where Serval runs: the output root, or its nearest existing parent (run.md §5).
+    /// Working directory. For generated output folders the launcher finds the nearest existing parent.
     pub cwd: std::path::PathBuf,
     pub ready: Result<String, String>,
 }
@@ -118,6 +150,7 @@ pub struct Plan {
 /// A command screen's form, as the shell sees it.
 #[derive(Clone)]
 pub enum Form {
+    Backups(Entity<backups::Backups>),
     Observe(Entity<observe::ObserveForm>),
     Capture(Entity<capture::CaptureForm>),
     Extract(Entity<extract::ExtractForm>),
@@ -129,6 +162,10 @@ pub enum Form {
 impl Form {
     pub fn summary(&self, cx: &App) -> &'static str {
         match self {
+            Form::Backups(_) => t(
+                "按批次清理备份，或将整份 XMP 恢复到写入前的状态。",
+                "Clean up backups by batch or restore complete XMP sidecars to their previous state.",
+            ),
             Form::Simple(form) => form.read(cx).summary(),
             Form::Translate(_) => t(
                 "按物种名录变更物种名称（例如中文名、学名）。",
@@ -147,7 +184,7 @@ impl Form {
                 "Copies the photos and videos you choose by tag, with their XMP, into a new folder.",
             ),
             Form::Capture(_) => t(
-                "按时间间隔合并连续拍到的记录，统计每个位点、每个物种的独立捕获次数。",
+                "按时间间隔合并连续拍到的记录，统计每个布设、每个物种的独立捕获次数。",
                 "Merges records close in time into independent captures and counts them per deployment and species.",
             ),
         }
@@ -155,6 +192,7 @@ impl Form {
 
     pub fn plan(&self, cx: &App) -> Plan {
         match self {
+            Form::Backups(form) => form.read(cx).plan(cx),
             Form::Observe(form) => form.read(cx).plan(cx),
             Form::Capture(form) => form.read(cx).plan(cx),
             Form::Extract(form) => form.read(cx).plan(cx),
@@ -167,6 +205,7 @@ impl Form {
     /// Remember the form's values for the next launch (shell.md §3).
     pub fn remember(&self, cx: &mut App) {
         let (command, values) = match self {
+            Form::Backups(_) => return,
             Form::Observe(form) => ("observe", form.read(cx).values(cx)),
             Form::Capture(form) => ("capture", form.read(cx).values(cx)),
             Form::Extract(form) => ("extract", form.read(cx).values(cx)),
@@ -192,10 +231,17 @@ impl Form {
             };
         }
         match self {
-            Form::Observe(form) => lock!(form),
+            Form::Backups(form) => form.update(cx, |form, cx| {
+                form.locked = locked;
+                if !locked {
+                    form.refresh(cx);
+                }
+                cx.notify();
+            }),
+            Form::Observe(form) => form.update(cx, |form, cx| form.set_locked(locked, cx)),
             Form::Capture(form) => lock!(form),
-            Form::Extract(form) => lock!(form),
-            Form::Simple(form) => lock!(form),
+            Form::Extract(form) => form.update(cx, |form, cx| form.set_locked(locked, cx)),
+            Form::Simple(form) => form.update(cx, |form, cx| form.set_locked(locked, cx)),
             Form::Translate(form) => lock!(form),
             Form::Update(form) => lock!(form),
         }
@@ -203,6 +249,7 @@ impl Form {
 
     pub fn view(&self) -> AnyView {
         match self {
+            Form::Backups(form) => form.clone().into(),
             Form::Observe(form) => form.clone().into(),
             Form::Capture(form) => form.clone().into(),
             Form::Extract(form) => form.clone().into(),

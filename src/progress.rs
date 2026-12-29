@@ -3,10 +3,12 @@ use crate::browse::review;
 use crate::caracal::{self, Mode};
 use crate::i18n::{count, t};
 use crate::progress_cache;
-use crate::screens::form::{Tone, card, help_line, pick_folder};
+use crate::screens::form::{Tone, card, field, help_line, pick_folder};
 use crate::table::Csv;
+use crate::theme::TokensExt;
+use crate::ui;
 use gpui_kit::component::{
-    Disableable as _,
+    ActiveTheme as _, Sizable as _, StyledExt,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -14,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
 #[derive(Default)]
@@ -57,7 +59,7 @@ impl Folder {
 struct Results {
     root: PathBuf,
     table: PathBuf,
-    csv: Csv,
+    csv: Arc<Csv>,
     tree: Folder,
     changed: usize,
     removed: usize,
@@ -96,39 +98,13 @@ impl Results {
         Ok(Self {
             root,
             table,
-            csv,
+            csv: Arc::new(csv),
             tree,
             changed,
             removed,
             failed,
             scanned_at,
         })
-    }
-    fn open(&self, folder: &Path, cx: &mut App) -> Result<(), String> {
-        let table = if folder.as_os_str().is_empty() {
-            self.table.clone()
-        } else {
-            let prefix = self.root.join(folder);
-            let column = self.csv.column("path");
-            let rows: Vec<_> = self
-                .csv
-                .rows
-                .iter()
-                .enumerate()
-                .filter_map(|(i, row)| {
-                    Path::new(self.csv.cell(row, column))
-                        .starts_with(&prefix)
-                        .then_some(i)
-                })
-                .collect();
-            review::subset(
-                &self.csv,
-                &rows,
-                &self.table.with_file_name("progress_selection"),
-            )?
-        };
-        caracal::open(Mode::Species, &table, cx);
-        Ok(())
     }
 }
 
@@ -137,8 +113,9 @@ pub struct Progress {
     program: Option<PathBuf>,
     root: Option<PathBuf>,
     results: Option<Results>,
+    opening: Option<Task<()>>,
     expanded: BTreeSet<PathBuf>,
-    busy: bool,
+    pub(crate) busy: bool,
     status: String,
     error: Option<String>,
 }
@@ -153,8 +130,50 @@ impl Progress {
         self.results = Results::read(root, path.to_owned(), 3, 0, 1, SystemTime::now()).ok();
         cx.notify();
     }
+    fn open(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        let Some(data) = &self.results else { return };
+        if self.busy || self.opening.is_some() {
+            return;
+        }
+        self.error = None;
+        if folder.as_os_str().is_empty() {
+            caracal::open(Mode::Species, &data.table, cx);
+            return;
+        }
+        let csv = data.csv.clone();
+        let prefix = data.root.join(folder);
+        let stem = data.table.with_file_name("progress_selection");
+        self.opening = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let column = csv.column("path");
+                    let rows: Vec<_> = csv
+                        .rows
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, row)| {
+                            Path::new(csv.cell(row, column))
+                                .starts_with(&prefix)
+                                .then_some(i)
+                        })
+                        .collect();
+                    review::subset(&csv, &rows, &stem)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.opening = None;
+                match result {
+                    Ok(table) => caracal::open(Mode::Species, &table, cx),
+                    Err(err) => this.error = Some(err),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
     fn refresh(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || self.opening.is_some() {
             return;
         }
         let Some(program) = self.program.clone() else {
@@ -233,30 +252,41 @@ impl Progress {
         .detach();
     }
     pub fn cache_settings(&self, entity: Entity<Self>, cx: &App) -> Div {
-        let mut row = card(cx).child(t("标注进度缓存", "Labeling progress cache"));
+        let mut row = card(cx).child(field(t("标注进度缓存", "Labeling progress cache"), cx));
         if let Some(root) = self.root.clone() {
-            row = row.child(root.display().to_string()).child(
-                Button::new("clear-progress")
-                    .outline()
-                    .disabled(self.busy)
-                    .label(t("清除该任务的缓存", "Clear this task’s cache"))
-                    .on_click(move |_, _, cx| {
-                        entity.update(cx, |view, cx| {
-                            if view.busy {
-                                return;
-                            }
-                            match progress_cache::clear(&root) {
-                                Ok(()) => {
-                                    view.results = None;
-                                    view.error = None;
-                                    view.root = None;
-                                    view.expanded.clear();
+            row = row.child(
+                ui::field_row(cx)
+                    .child(ui::path_display(
+                        Some(root.display().to_string()),
+                        "",
+                        None,
+                        cx,
+                    ))
+                    .child(
+                        ui::outline_button(
+                            "clear-progress",
+                            t("清除缓存", "Clear cache"),
+                            self.busy || self.opening.is_some(),
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| {
+                            entity.update(cx, |view, cx| {
+                                if view.busy || view.opening.is_some() {
+                                    return;
                                 }
-                                Err(err) => view.error = Some(err),
-                            }
-                            cx.notify();
-                        })
-                    }),
+                                match progress_cache::clear(&root) {
+                                    Ok(()) => {
+                                        view.results = None;
+                                        view.error = None;
+                                        view.root = None;
+                                        view.expanded.clear();
+                                    }
+                                    Err(err) => view.error = Some(err),
+                                }
+                                cx.notify();
+                            })
+                        }),
+                    ),
             );
             if let Some(err) = &self.error {
                 row = row.child(help_line(err.clone(), Tone::Danger, cx))
@@ -278,17 +308,43 @@ impl Progress {
         out: &mut Vec<Div>,
         cx: &mut Context<Self>,
     ) {
+        let tokens = cx.tokens();
         let idx = out.len();
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| t("全部", "All").into());
-        let mut line = h_flex().gap(px(8.)).pl(px(12. * depth as f32));
+            .unwrap_or_else(|| t("全部目录", "All folders").into());
+        let fraction = if node.files == 0 {
+            0.0
+        } else {
+            node.labeled as f32 / node.files as f32
+        };
+        let complete = node.files > 0 && node.labeled == node.files;
+
+        let mut line = h_flex()
+            .w_full()
+            .items_center()
+            .gap(tokens.px("space-3"))
+            .py(tokens.px("space-2"))
+            .when(depth == 0, |row| {
+                row.px(tokens.px("space-3"))
+                    .rounded(tokens.px("radius-md"))
+                    .bg(cx.theme().secondary)
+                    .font_medium()
+            })
+            .when(depth > 0, |row| {
+                row.pl(px(12. + 18. * (depth - 1) as f32))
+                    .pr(tokens.px("space-2"))
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+            });
+
         if !node.children.is_empty() && depth != 0 {
             let folder = path.to_owned();
             line = line.child(
                 Button::new(("progress-expand", idx))
                     .ghost()
+                    .xsmall()
                     .label(format!(
                         "{} {name}",
                         if self.expanded.contains(path) {
@@ -305,20 +361,40 @@ impl Progress {
                     })),
             );
         } else {
-            line = line.child(name);
+            line = line.child(
+                div()
+                    .text_size(tokens.px("text-md"))
+                    .when(depth == 0, |d| d.font_semibold())
+                    .child(name),
+            );
         }
+
         let folder = path.to_owned();
-        line = line.child(div().flex_1()).child(node.summary()).child(
-            Button::new(("progress-caracal", idx))
-                .ghost()
-                .label(t("在 Caracal 中打开", "Open in Caracal"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(results) = &this.results {
-                        this.error = results.open(&folder, cx).err();
-                        cx.notify();
-                    }
-                })),
-        );
+        line = line
+            .child(div().flex_1())
+            .child(
+                div()
+                    .w(px(110.))
+                    .flex_shrink_0()
+                    .child(ui::progress_bar(fraction, complete, cx)),
+            )
+            .child(
+                div()
+                    .min_w(px(195.))
+                    .text_size(tokens.px("text-sm"))
+                    .text_color(if complete {
+                        cx.theme().success
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .child(node.summary()),
+            )
+            .child(ui::external_link_button(
+                ("progress-caracal", idx),
+                t("Caracal 中查看", "Open in Caracal"),
+                self.busy || self.opening.is_some(),
+                cx.listener(move |this, _, _, cx| this.open(&folder, cx)),
+            ));
         out.push(line);
         if depth == 0 || self.expanded.contains(path) {
             for (name, folder) in &node.children {
@@ -329,75 +405,110 @@ impl Progress {
 }
 impl Render for Progress {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut actions = h_flex().gap(px(8.)).child(
-            Button::new("pick-task")
-                .outline()
-                .disabled(self.busy)
-                .label(t("选择任务文件夹…", "Choose task folder…"))
-                .on_click(cx.listener(|_, _, window, cx| {
-                    pick_folder(window, cx, |view: &mut Self, path, _, cx| {
-                        view.refresh(path, cx)
-                    });
-                })),
-        );
+        let tokens = cx.tokens().clone();
+        let target = cx.entity();
+        let mut path_row = ui::field_row(cx)
+            .child(ui::path_display(
+                self.root.as_ref().map(|p| p.display().to_string()),
+                t(
+                    "选择或将任务文件夹拖到这里",
+                    "Choose or drop a task folder here",
+                ),
+                None,
+                cx,
+            ))
+            .child(
+                ui::outline_button("pick-task", t("选择…", "Choose…"), self.busy, cx).on_click(
+                    cx.listener(|_, _, window, cx| {
+                        pick_folder(window, cx, |view: &mut Self, path, _, cx| {
+                            view.refresh(path, cx)
+                        });
+                    }),
+                ),
+            );
         if let Some(root) = self.root.clone() {
-            actions = actions.child(
-                Button::new("refresh-task")
-                    .outline()
-                    .disabled(self.busy)
-                    .label(t("刷新进度", "Refresh progress"))
+            path_row = path_row.child(
+                ui::outline_button("refresh-task", t("刷新进度", "Refresh"), self.busy, cx)
                     .on_click(cx.listener(move |view, _, _, cx| view.refresh(root.clone(), cx))),
             );
         }
-        let target = cx.entity();
-        let mut page = v_flex().gap(px(12.)).child(
+
+        let drop_tint = tokens.color("segmented-active-bg");
+        let drop_accent = tokens.color("accent");
+        let mut page = v_flex().gap(tokens.px("space-5")).child(
             card(cx)
-                .child(actions)
                 .child(
-                    self.root
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| {
-                            t("或将任务文件夹拖到这里", "Or drop a task folder here").into()
+                    field(t("任务文件夹", "Task folder"), cx)
+                        .child(path_row)
+                        .p(px(4.))
+                        .mx(px(-4.))
+                        .rounded(tokens.px("radius-md"))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                            style.bg(drop_tint).border_color(drop_accent)
+                        })
+                        .on_drop(move |drop: &ExternalPaths, _, cx| {
+                            if let Some(path) = drop.paths().first() {
+                                target.update(cx, |view, cx| view.refresh(path.to_owned(), cx));
+                            }
                         }),
                 )
-                .on_drop(move |drop: &ExternalPaths, _, cx| {
-                    if let Some(path) = drop.paths().first() {
-                        target.update(cx, |view, cx| view.refresh(path.to_owned(), cx));
-                    }
+                .when(self.busy, |section| {
+                    section.child(help_line(self.status.clone(), Tone::Quiet, cx))
+                })
+                .when_some(self.error.clone(), |section, error| {
+                    section.child(help_line(error, Tone::Danger, cx))
                 }),
         );
-        if self.busy {
-            page = page.child(self.status.clone());
-        }
-        if let Some(error) = &self.error {
-            page = page.child(help_line(error.clone(), Tone::Danger, cx));
-        }
+
         if let Some(results) = &self.results {
             let time: chrono::DateTime<chrono::Local> = results.scanned_at.into();
             let mut rows = vec![];
             self.tree_rows(&results.tree, Path::new(""), 0, &mut rows, cx);
+            let meta = format!(
+                "{} · {} {} · {} {}",
+                time.format("%Y-%m-%d %H:%M"),
+                results.changed,
+                t("个文件已读取", "files read"),
+                results.removed,
+                t("个文件已移除", "files removed")
+            );
             page = page.child(
                 card(cx)
-                    .child(format!(
-                        "{} · {} {} · {} {}",
-                        time.format("%Y-%m-%d %H:%M"),
-                        results.changed,
-                        t("个文件已读取", "files read"),
-                        results.removed,
-                        t("个文件已移除", "files removed")
-                    ))
-                    .when(results.failed > 0, |card| {
-                        card.child(format!(
-                            "{} {}",
-                            results.failed,
-                            t(
-                                "个 XMP 读取失败，已从统计中排除",
-                                "unreadable XMP files excluded"
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(tokens.px("text-md"))
+                                    .font_medium()
+                                    .child(t("目录进度", "Folder progress")),
                             )
+                            .child(
+                                div()
+                                    .text_size(tokens.px("text-sm"))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(meta),
+                            ),
+                    )
+                    .when(results.failed > 0, |section| {
+                        section.child(help_line(
+                            format!(
+                                "{} {}",
+                                results.failed,
+                                t(
+                                    "个 XMP 读取失败，已从统计中排除",
+                                    "unreadable XMP files excluded"
+                                )
+                            ),
+                            Tone::Danger,
+                            cx,
                         ))
                     })
-                    .children(rows),
+                    .child(v_flex().w_full().gap(tokens.px("space-1")).children(rows)),
             );
         }
         page

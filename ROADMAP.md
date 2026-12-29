@@ -13,8 +13,77 @@ Rules:
 
 ## Agent Work
 
+- [x] Resolve executable names and relative input paths consistently. Count per-species copies.
+- [x] Keep Browse responsive, handle unusual dates and distinguish empty matches from no filters.
+- [x] Move large table previews and subset exports off the UI thread. Avoid redundant table checks.
+- [x] Cancel stale directory scans, aggregate capture paths and reuse unchanged redaction samples.
+
+- [x] Keep extraction previews responsive on large tables and support unfiltered media and whole events.
+
+- [x] Resolve relative Serval paths before switching to the job folder.
+- [x] Expose paired media and XMP alignment and report the selected resource count.
+- [x] Restore multi-rating selection in Browse and Extract and expose custom Serval filters.
+- [x] Keep redaction samples stable and choose previews from the current input.
+
+- [x] Prepare Waxbill 2.1.0-rc.7 for testing with Serval 0.8.3-rc.3.
+  Finish pending in-place conversions with rc.6 before switching to the new recovery format.
+- [ ] Review conversion, redaction and Caracal writeback UX before the 2.1.0 release.
+
+- [x] Disable conversion inputs consistently during inspection and handle zero candidates.
+
+- [x] Allow audio tails in low-rate AVI conversions and reserve extra decode checks for
+  replacements that copy at least one stream.
+
+- [x] Prepare Waxbill 2.1.0-rc.6 for joint testing with Serval 0.8.3-rc.3 on Windows, Linux and macOS.
+
+- [x] Accept compact timezone offsets and verify frame-count drift in slow AVI recordings.
+- [x] Keep per-file durability barriers specific to in-place replacement.
+- [x] Report video discovery and codec inspection separately before confirmation.
+- [x] Replace full media hashes with size and modification checks. Probe the published MP4
+  on recovery. Test unreadable output, unavailable media, a blocked sidecar and cancellation.
+- [ ] Plan a separate file and media repair tool. Accept conversion and observation failures
+  or folder scans. Export recovered or isolated copies only. Keep original media intact and
+  offer read-only guidance for damaged volumes.
+
+- [x] Document performance and data integrity guidelines for large media batches in AGENTS.md.
+
+- [x] Verify AVI header drift, continuous MOV timecode and whole-second creation times.
+  Reuse the source directory index, retire stale pre-publication receipts under lock,
+  accept folder drops and align cancellation and error announcements with the run bar.
+
+- [x] Reuse bounded photo workers, drain edits before video export and suppress cancellation errors.
+
+- [x] Share FFmpeg probes and add AVI/MOV conversion with verified in-place replacement, XMP migration and recovery.
+
+- [x] Use the selected destination directly for custom output and show the resolved default path.
+
+- [x] Speed up edited JPEG batches, tune H.264 thread use and optimise development image builds.
+
+- [x] Select JPEG and MP4 paths from a CSV or Read tags output and filter by GPS coordinates.
+  Checked the Linux handoff, both selection scopes and re-reading exported media with Serval.
+
+- [x] Save named picture regions and improve small, edge-aligned mask and crop selection.
+  Checked JPEG to MP4 preset reuse across launches, edge drags and both crop lines with the Linux GPUI driver.
+
+- [x] Preview, clean and restore XMP backup batches through Serval in Maintenance tools.
+  Checked the Linux UI with clean all, one batch, restore, stale inventories and a previous Serval build.
+
+- [x] Keep full XMP initialization reports on by default and offer incremental creation with compatible Serval builds.
+  Verified both modes and the older report-only command on Linux with the GPUI driver.
+
+- [x] Set the Waxbill version to 2.1.0-rc.5 after the GPUI upgrade and deployment preview fixes. Packaging is deferred.
+
+- [x] Harden batch naming, preview cancellation, JPEG metadata and MP4 export for 2.1.0-rc.3.
+- [ ] Verify MP4 preview, export and cancellation on Windows with local FFmpeg tools.
+
+- [x] Prepare Waxbill 2.1.0-rc.4 with path-only indexing, a single native Caracal confirmation, one Serval xmp set process and per-file receipts.
+- [ ] Verify Edge local network permission and native approval/cancellation on Windows.
 - [x] Expose a manual Windows release build that shares the Windows job with multi-platform releases.
 
+- [x] Tools → Media redaction exports JPEG copies with capture-time selection, custom masks and bottom crop, and previews the chosen picture operation.
+- [x] Qualify embedded JPEG and MP4 redaction on UVL7 samples, including scoped photo/video templates, draw and numeric controls, field policies, audio and cancellation.
+- [x] Read coordinates on request in Observe. Media redaction uses one manually selected rule per batch, cached JPEG previews, and source-aware encoding.
+- [x] Integrate the Caracal writeback handoff with native preview confirmation and capability detection.
 - PR #1 review: align failed-row handling and manifest validation with Serval, retain the displayed task on failed refresh, preserve media folder selection and use interoperable Windows paths.
 
 - [x] Terminal-friendly copied commands and whole-event extraction by species or ID.

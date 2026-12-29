@@ -1,0 +1,1156 @@
+//! Tools → Media redaction. A local job independent of the Serval binary.
+mod presets;
+mod region;
+mod sample;
+mod sources;
+use sample::SampleChoice;
+use sources::Source;
+
+use crate::i18n::{count, t};
+use crate::run_bar::{Bar, Tone as BarTone, run_bar};
+use crate::screens::form::{Tone, card, field, help_line, pick_folder};
+use crate::scroll_area::with_scrollbar;
+use crate::settings::Settings;
+use crate::theme::TokensExt;
+use crate::ui;
+use gpui_kit::component::{
+    ActiveTheme as _, StyledExt, h_flex,
+    input::{InputEvent, InputState},
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use maze_serval_gpui::redaction::{export, picture::Picture, video};
+use presets::Presets;
+use region::{clamp_point, mask_bounds, parse_region, percentages, selection};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Draw {
+    Mask,
+    Top,
+    Bottom,
+}
+type JpegCache = (
+    PathBuf,
+    std::time::SystemTime,
+    u64,
+    Arc<image::DynamicImage>,
+);
+#[derive(Clone, PartialEq)]
+struct PreviewKey {
+    path: PathBuf,
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    picture: Picture,
+    metadata: maze_serval_gpui::redaction::labels::Metadata,
+    moment: video::Moment,
+}
+
+struct Preview {
+    key: PreviewKey,
+    jpeg: Option<JpegCache>,
+    image: Arc<Image>,
+    aspect: f32,
+    draw: Option<Draw>,
+}
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+pub struct Redaction {
+    source: Source,
+    gps_only: bool,
+    list_task: Option<Task<()>>,
+    destination: Option<PathBuf>,
+    metadata: maze_serval_gpui::redaction::labels::Metadata,
+    picture: Picture,
+    custom: Entity<InputState>,
+    preset_name: Entity<InputState>,
+    presets: Option<Presets>,
+    _subscriptions: [Subscription; 2],
+    pub(crate) stop: Option<Arc<AtomicBool>>,
+    status: Option<(BarTone, String)>,
+    preview: Option<Preview>,
+    drag: Option<(Point<Pixels>, Point<Pixels>)>,
+    preview_stop: Option<Arc<AtomicBool>>,
+    jpeg_cache: Option<JpegCache>,
+    sample: Option<PathBuf>,
+    moment: video::Moment,
+    failures: Vec<String>,
+    left_scroll: ScrollHandle,
+}
+
+impl Redaction {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let custom =
+            cx.new(|cx| InputState::new(window, cx).placeholder("0, 3   /   10, 90, 40, 100"));
+        let preset_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("预设名称", "Preset name")));
+        let subscriptions = [&custom, &preset_name].map(|input| {
+            cx.subscribe(input, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+        });
+        Self {
+            custom,
+            preset_name,
+            presets: Presets::load(cx),
+            _subscriptions: subscriptions,
+            source: Source::Picked(Arc::default()),
+            gps_only: false,
+            list_task: None,
+            destination: None,
+            metadata: Default::default(),
+            picture: Picture::Unchanged,
+            stop: None,
+            status: None,
+            preview: None,
+            drag: None,
+            preview_stop: None,
+            jpeg_cache: None,
+            sample: None,
+            moment: Default::default(),
+            failures: Vec::new(),
+            left_scroll: ScrollHandle::new(),
+        }
+    }
+
+    pub fn example(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+        {
+            self.set_list(path, cx);
+            return;
+        }
+        self.set_picked(vec![path], cx);
+    }
+
+    fn apply_picture(&mut self, picture: Picture, window: &mut Window, cx: &mut Context<Self>) {
+        self.picture = picture;
+        self.custom.update(cx, |input, cx| {
+            input.set_value(percentages(picture), window, cx)
+        });
+        if self.sample.is_some() {
+            self.preview(None, cx);
+        } else {
+            self.reset_result(cx);
+        }
+    }
+    fn cancel_preview(&mut self) {
+        if let Some(stop) = self.preview_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        self.drag = None;
+    }
+
+    fn reset_result(&mut self, cx: &mut Context<Self>) {
+        self.status = None;
+        self.failures.clear();
+        cx.notify();
+    }
+    fn preview(&mut self, draw: Option<Draw>, cx: &mut Context<Self>) {
+        let Some(path) = self.sample.clone() else {
+            return;
+        };
+        let moment = self.moment;
+        let cached = self.jpeg_cache.clone();
+        self.cancel_preview();
+        let picture = self.picture;
+        let metadata = self.metadata;
+        let tools_dir = cx
+            .global::<Settings>()
+            .value("redaction.tools")
+            .map(PathBuf::from);
+        self.reset_result(cx);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.preview_stop = Some(stop.clone());
+        cx.spawn(async move |this, cx| {
+            let worker_stop = stop.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let path = path.canonicalize()?;
+                    let picture = if draw.is_some() {
+                        Picture::Unchanged
+                    } else {
+                        picture
+                    };
+                    let stat = path.metadata()?;
+                    let key = PreviewKey {
+                        path: path.clone(),
+                        modified: stat.modified().ok(),
+                        len: stat.len(),
+                        picture,
+                        metadata,
+                        moment,
+                    };
+                    if video::is_video(&path) {
+                        let tools = video::Tools::find(tools_dir.as_deref())?;
+                        let bytes = video::process(
+                            &tools,
+                            &path,
+                            video::Output::Preview(moment),
+                            picture,
+                            metadata,
+                            &worker_stop,
+                        )?;
+                        if bytes.is_empty() {
+                            return Err(std::io::Error::other("No preview frame decoded"));
+                        }
+                        let thumb =
+                            image::load_from_memory(&bytes).map_err(std::io::Error::other)?;
+                        return Ok(Preview {
+                            jpeg: None,
+                            key,
+                            aspect: thumb.width() as f32 / thumb.height() as f32,
+                            image: Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)),
+                            draw,
+                        });
+                    }
+                    let stamp = stat.modified()?;
+                    let base = match cached {
+                        Some((ref p, time, len, ref image))
+                            if p == &path && time == stamp && len == stat.len() =>
+                        {
+                            image.clone()
+                        }
+                        _ => {
+                            use image::ImageDecoder as _;
+                            let mut decoder = image::codecs::jpeg::JpegDecoder::new(
+                                std::io::BufReader::new(std::fs::File::open(&path)?),
+                            )
+                            .map_err(std::io::Error::other)?;
+                            let orientation =
+                                decoder.orientation().map_err(std::io::Error::other)?;
+                            let mut frame = image::DynamicImage::from_decoder(decoder)
+                                .map_err(std::io::Error::other)?;
+                            frame.apply_orientation(orientation);
+                            Arc::new(frame.thumbnail(960, 720))
+                        }
+                    };
+                    let image = image::DynamicImage::ImageRgb8(
+                        maze_serval_gpui::redaction::picture::edit((*base).clone(), picture)?,
+                    );
+                    let mut thumbnail = std::io::Cursor::new(Vec::new());
+                    image
+                        .write_to(&mut thumbnail, image::ImageFormat::Jpeg)
+                        .map_err(std::io::Error::other)?;
+                    Ok::<_, std::io::Error>(Preview {
+                        jpeg: Some((path, stamp, stat.len(), base)),
+                        key,
+                        aspect: image.width() as f32 / image.height() as f32,
+                        image: Arc::new(Image::from_bytes(
+                            ImageFormat::Jpeg,
+                            thumbnail.into_inner(),
+                        )),
+                        draw,
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                view.preview_stop = None;
+                match result {
+                    Ok(mut preview) => {
+                        view.jpeg_cache = preview.jpeg.take();
+                        view.preview = Some(preview);
+                        if matches!(view.status, Some((BarTone::Idle, _))) {
+                            view.status = None;
+                        }
+                    }
+                    Err(e) => {
+                        view.preview = None;
+                        view.status = Some((BarTone::Danger, e.to_string()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn run(&mut self, cx: &mut Context<Self>) {
+        if self.stop.is_some() || self.source.paths(self.gps_only).is_empty() {
+            return;
+        }
+        let Some(dest) = self.destination.clone() else {
+            return;
+        };
+        let source = self.source.clone();
+        let gps_only = self.gps_only;
+        let metadata = self.metadata;
+        let tools_dir = cx
+            .global::<Settings>()
+            .value("redaction.tools")
+            .map(PathBuf::from);
+        let picture = self.picture;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.stop = Some(stop.clone());
+        self.reset_result(cx);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let job = cx.background_executor().spawn(async move {
+            let paths = source.paths(gps_only);
+            let inputs = if matches!(source, Source::List(..)) {
+                export::Inputs::ListedFiles(paths)
+            } else {
+                export::Inputs::Picked(paths)
+            };
+            export::export_with_progress(
+                inputs,
+                &dest,
+                metadata,
+                picture,
+                tools_dir.as_deref(),
+                &stop,
+                |path, done| {
+                    let _ = sender.send((path.to_owned(), done));
+                },
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            loop {
+                let mut last = None;
+                let disconnected = loop {
+                    match receiver.try_recv() {
+                        Ok(update) => last = Some(update),
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break false,
+                    }
+                };
+                if let Some((path, done)) = last {
+                    let _ = this.update(cx, |view, cx| {
+                        view.status = Some((
+                            BarTone::Running,
+                            format!(
+                                "{} {} · {} {}",
+                                t("已处理", "Processed"),
+                                done,
+                                t("当前文件", "Current file"),
+                                path.display()
+                            ),
+                        ));
+                        cx.notify();
+                    });
+                }
+                if disconnected {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(120))
+                    .await;
+            }
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.stop = None;
+                match result {
+                    Ok(report) => {
+                        let tone = report_tone(report.cancelled, report.errors.len());
+                        let message = format!(
+                            "{} · {} {} · {} {} · {} {}",
+                            if report.cancelled {
+                                t("已取消", "Cancelled")
+                            } else {
+                                t("已完成", "Finished")
+                            },
+                            report.written,
+                            t("已导出", "exported"),
+                            report.existing,
+                            t("已有，跳过", "already present"),
+                            report.errors.len(),
+                            t("失败", "failed")
+                        );
+                        view.status = Some((tone, message));
+                        view.failures = report
+                            .errors
+                            .into_iter()
+                            .map(|(path, e)| format!("{} — {e}", path.display()))
+                            .collect();
+                    }
+                    Err(e) => view.status = Some((BarTone::Danger, e.to_string())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+impl Render for Redaction {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = cx.tokens().clone();
+        let vp = ui::Viewport::from_window(window, cx);
+        let busy = self.stop.is_some()
+            || self.preview_stop.is_some()
+            || matches!(self.source, Source::Reading(_));
+        let entity = cx.entity();
+
+        // ── Section 1: Sources & Output ─────────────────────────────────────────
+        let dest_btn = ui::outline_button("redact-dest", t("选择…", "Choose…"), busy, cx).on_click(
+            cx.listener(|_, _, window, cx| {
+                pick_folder(window, cx, |view: &mut Self, path, _, cx| {
+                    view.destination = Some(path);
+                    view.reset_result(cx);
+                });
+            }),
+        );
+
+        let io_section = card(cx).child(self.source_field(busy, cx)).child(
+            field(t("输出文件夹", "Output folder"), cx).child(
+                ui::field_row(cx)
+                    .child(ui::path_display(
+                        self.destination.as_ref().map(|p| p.display().to_string()),
+                        t("选择导出目录", "Choose destination folder"),
+                        None,
+                        cx,
+                    ))
+                    .child(dest_btn),
+            ),
+        );
+        // ── Section 2: Metadata policy ──────────────────────────────────────────
+        let meta_entity = entity.clone();
+        let meta_mode = ui::segmented(
+            "redact-meta-mode",
+            &[
+                t("只保留所选", "Keep selected"),
+                t("按项移除（高级）", "Remove (advanced)"),
+            ],
+            usize::from(self.metadata.advanced),
+            busy,
+            cx,
+            move |idx, _, cx| {
+                meta_entity.update(cx, |v, cx| {
+                    v.metadata.advanced = idx == 1;
+                    v.reset_result(cx);
+                });
+            },
+        );
+        let mut metadata_section =
+            card(cx).child(field(t("元数据策略", "Metadata policy"), cx).child(meta_mode));
+        if self.metadata.advanced {
+            let switches = [
+                (
+                    0usize,
+                    t("位置与含坐标备注", "Location & GPS comments"),
+                    self.metadata.remove_gps,
+                ),
+                (1, t("备注", "Comments"), self.metadata.remove_comments),
+                (2, t("设备编号", "Device IDs"), self.metadata.remove_device),
+            ];
+            let checkboxes = switches.into_iter().map(|(key, label, selected)| {
+                ui::checkbox(
+                    ("remove-field", key),
+                    label,
+                    selected,
+                    busy,
+                    cx,
+                    cx.listener(move |view, _, _, cx| {
+                        let slot = match key {
+                            0 => &mut view.metadata.remove_gps,
+                            1 => &mut view.metadata.remove_comments,
+                            _ => &mut view.metadata.remove_device,
+                        };
+                        *slot = !*slot;
+                        view.reset_result(cx);
+                    }),
+                )
+            });
+            metadata_section = metadata_section
+                .child(h_flex().gap(px(16.)).flex_wrap().children(checkboxes))
+                .child(help_line(
+                    t(
+                        "保留其他可写字段；未知字段与关键词仍可能含位点，旧预览和不透明厂商块将丢弃。",
+                        "Other writable fields are kept. Unknown fields and keywords may still hold site info; old previews and opaque vendor blocks are dropped.",
+                    ),
+                    Tone::Quiet,
+                    cx,
+                ));
+        } else {
+            let switches = [
+                (0usize, t("拍摄时间", "Capture time"), self.metadata.time),
+                (1, t("物种", "Species"), self.metadata.species),
+                (2, t("个体", "Individual"), self.metadata.individual),
+                (3, t("评分", "Rating"), self.metadata.rating),
+            ];
+            let checkboxes = switches.into_iter().map(|(key, label, selected)| {
+                ui::checkbox(
+                    ("keep-label", key),
+                    label,
+                    selected,
+                    busy,
+                    cx,
+                    cx.listener(move |v, _, _, cx| {
+                        match key {
+                            0 => v.metadata.time = !v.metadata.time,
+                            1 => v.metadata.species = !v.metadata.species,
+                            2 => v.metadata.individual = !v.metadata.individual,
+                            _ => v.metadata.rating = !v.metadata.rating,
+                        }
+                        v.reset_result(cx);
+                    }),
+                )
+            });
+            metadata_section = metadata_section
+                .child(h_flex().gap(px(16.)).flex_wrap().children(checkboxes))
+                .child(help_line(
+                    t(
+                        "物种、个体和评分适用于 JPEG 内嵌标注；MP4 可保留拍摄时间和音频。",
+                        "Species, individual, and rating apply to embedded JPEG tags. MP4 supports capture time and audio.",
+                    ),
+                    Tone::Quiet,
+                    cx,
+                ));
+        }
+
+        // ── Section 3: Picture edit ─────────────────────────────────────────────
+        let crop_3 = Picture::Crop {
+            top: 0,
+            bottom: 300,
+        };
+        let active_draw = self.preview.as_ref().and_then(|p| p.draw);
+        let text = self.custom.read(cx).value();
+        let draft = parse_region(&text);
+        let pending =
+            draft != Some(self.picture) && !(text.is_empty() && self.picture == Picture::Unchanged);
+        let preset_index = if pending || active_draw.is_some() {
+            usize::MAX
+        } else if self.picture == Picture::Unchanged {
+            0
+        } else if self.picture == crop_3 {
+            1
+        } else {
+            usize::MAX
+        };
+        let pic_entity = entity.clone();
+        let picture_preset = ui::segmented(
+            "redact-picture-preset",
+            &[
+                t("保留画面", "Keep picture"),
+                t("裁去底部 3%", "Crop bottom 3%"),
+            ],
+            preset_index,
+            busy,
+            cx,
+            move |idx, window, cx| {
+                let next = if idx == 0 { Picture::Unchanged } else { crop_3 };
+                pic_entity.update(cx, |view, cx| view.apply_picture(next, window, cx));
+            },
+        );
+        let rule = match self.picture {
+            Picture::Unchanged => t("当前规则：保留完整画面", "Rule: keep full picture").to_owned(),
+            Picture::Crop { top, bottom } => format!(
+                "{} {:.2}% · {} {:.2}%",
+                t("当前规则：裁去上部", "Rule: crop top"),
+                f32::from(top) / 100.,
+                t("下部", "bottom"),
+                f32::from(bottom) / 100.
+            ),
+            Picture::Mask {
+                left,
+                top,
+                right,
+                bottom,
+            } => format!(
+                "{} ({:.2}%, {:.2}%) – ({:.2}%, {:.2}%)",
+                t("遮挡", "Mask"),
+                f32::from(left) / 100.,
+                f32::from(top) / 100.,
+                f32::from(right) / 100.,
+                f32::from(bottom) / 100.
+            ),
+        };
+        let apply = ui::outline_button(
+            "apply-region",
+            t("应用", "Apply"),
+            busy || draft.is_none() || !pending,
+            cx,
+        )
+        .on_click(cx.listener(move |view, _, window, cx| {
+            if let Some(rule) = draft {
+                view.apply_picture(rule, window, cx);
+            }
+        }));
+        let region_row = ui::field_row(cx)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::text_input(&self.custom, busy, cx)),
+            )
+            .child(apply);
+        let picture_section = card(cx)
+            .child(field(t("画面处理", "Picture edit"), cx).child(picture_preset))
+            .child(region_row)
+            .child(help_line(
+                t(
+                    "裁切填上、下百分比。遮挡填左、上、右、下百分比。",
+                    "Crop percentages use top, bottom. Mask percentages use left, top, right, bottom.",
+                ),
+                if pending && draft.is_none() { Tone::Danger } else { Tone::Quiet },
+                cx,
+            ))
+            .child(
+                div()
+                    .text_size(tokens.px("text-xs"))
+                    .font_medium()
+                    .child(rule.clone()),
+            )
+            .child(help_line(
+                if self.picture == Picture::Unchanged {
+                    t(
+                        "JPEG 仅改元数据，画质无损且较快；MP4 会重新编码，耗时较长。",
+                        "JPEG metadata edits keep quality intact and are fast. MP4 is re-encoded and takes longer.",
+                    )
+                } else {
+                    t(
+                        "裁切或遮挡会重新编码，可能轻微影响画质；视频通常比照片耗时更长。",
+                        "Crop and mask re-encode media and may affect quality. Videos typically take longer than photos.",
+                    )
+                },
+                Tone::Quiet,
+                cx,
+            ));
+
+        // ── Left control rail (scrollable) ──────────────────────────────────────
+        let mut left_content = v_flex()
+            .w_full()
+            .p(tokens.px("space-5"))
+            .gap(tokens.px("space-5"))
+            .child(
+                v_flex()
+                    .gap(tokens.px("space-1"))
+                    .child(
+                        div()
+                            .text_size(tokens.px("text-xl"))
+                            .font_semibold()
+                            .child(t("媒体脱敏", "Media redaction")),
+                    )
+                    .child(
+                        div()
+                            .text_size(tokens.px("text-sm"))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(
+                                "清除敏感位点与画面水印，导出可安全分享的媒体副本。",
+                                "Strip sensitive metadata and watermarks into shareable media copies.",
+                            )),
+                    ),
+            )
+            .child(io_section)
+            .child(metadata_section)
+            .child(picture_section)
+            .child(self.preset_section(busy, pending || active_draw.is_some(), cx));
+
+        if !self.failures.is_empty() {
+            left_content = left_content.child(
+                card(cx)
+                    .child(
+                        div()
+                            .text_size(tokens.px("text-sm"))
+                            .font_semibold()
+                            .text_color(cx.theme().danger)
+                            .child(format!(
+                                "{} ({})",
+                                t("导出失败项", "Failed items"),
+                                self.failures.len()
+                            )),
+                    )
+                    .children(self.failures.iter().map(|s| {
+                        div()
+                            .text_size(tokens.px("text-xs"))
+                            .text_color(cx.theme().danger)
+                            .child(s.clone())
+                    })),
+            );
+        }
+
+        let left_rail = with_scrollbar(
+            div()
+                .w(vp.split_panel_w)
+                .flex_shrink_0()
+                .h_full()
+                .bg(tokens.color("surface"))
+                .border_r_1()
+                .border_color(cx.theme().border),
+            div()
+                .id("redaction-controls")
+                .size_full()
+                .overflow_y_scroll()
+                .child(left_content),
+            &self.left_scroll,
+            "redaction-controls",
+        );
+
+        // ── Right live preview canvas ───────────────────────────────────────────
+        let mut toolbar_left = h_flex()
+            .gap(tokens.px("space-2"))
+            .items_center()
+            .flex_wrap();
+        toolbar_left = toolbar_left.child(
+            ui::outline_button(
+                "redact-preview",
+                if self.preview_stop.is_some() {
+                    t("正在生成预览…", "Preparing preview…")
+                } else if self.sample.is_some() {
+                    t("指定样片…", "Choose sample…")
+                } else {
+                    t("选择样片预览…", "Preview a sample…")
+                },
+                busy || self.source.notice(self.gps_only).is_some(),
+                cx,
+            )
+            .on_click(cx.listener(|view, _, window, cx| view.choose_sample(window, cx))),
+        );
+        if !self.source.paths(self.gps_only).is_empty() {
+            toolbar_left = toolbar_left.child(
+                ui::outline_button("next-sample", t("下一份", "Next sample"), busy, cx)
+                    .on_click(cx.listener(|v, _, _, cx| v.select_sample(SampleChoice::Next, cx))),
+            );
+        }
+        if self.sample.is_some() {
+            toolbar_left = toolbar_left.child(
+                ui::outline_button(
+                    "repeat-preview",
+                    t("预览当前规则", "Preview rule"),
+                    busy,
+                    cx,
+                )
+                .on_click(cx.listener(|v, _, _, cx| v.preview(None, cx))),
+            );
+        }
+
+        let draw_selected = match active_draw {
+            Some(Draw::Mask) => 0,
+            Some(Draw::Top) => 1,
+            Some(Draw::Bottom) => 2,
+            None => usize::MAX,
+        };
+        let draw_entity = entity.clone();
+        let draw_tools = ui::segmented(
+            "redact-draw-mode",
+            &[
+                t("框选遮挡", "Draw mask"),
+                t("裁顶", "Crop top"),
+                t("裁底", "Crop bottom"),
+            ],
+            draw_selected,
+            busy || self.sample.is_none(),
+            cx,
+            move |idx, _, cx| {
+                let mode = match idx {
+                    0 => Draw::Mask,
+                    1 => Draw::Top,
+                    _ => Draw::Bottom,
+                };
+                draw_entity.update(cx, |view, cx| {
+                    view.preview(Some(mode), cx);
+                });
+            },
+        );
+
+        let mut toolbar_right = h_flex()
+            .gap(tokens.px("space-2"))
+            .items_center()
+            .flex_wrap()
+            .child(draw_tools);
+        if let Some(sample) = &self.sample
+            && video::is_video(sample)
+        {
+            let moment_idx = match self.moment {
+                video::Moment::Start => 0,
+                video::Moment::Middle => 1,
+                video::Moment::End => 2,
+            };
+            let moment_entity = entity.clone();
+            toolbar_right = toolbar_right.child(ui::segmented(
+                "redact-video-moment",
+                &[t("首帧", "Start"), t("中段", "Middle"), t("末段", "End")],
+                moment_idx,
+                busy,
+                cx,
+                move |idx, _, cx| {
+                    let moment = match idx {
+                        0 => video::Moment::Start,
+                        1 => video::Moment::Middle,
+                        _ => video::Moment::End,
+                    };
+                    moment_entity.update(cx, |v, cx| {
+                        v.moment = moment;
+                        v.preview(None, cx);
+                    });
+                },
+            ));
+        }
+
+        let stage = if let Some(preview) = &self.preview {
+            let mut picture = div()
+                .relative()
+                .overflow_hidden()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .rounded(tokens.px("radius-lg"))
+                .bg(rgb(0x191c1e))
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    img(preview.image.clone())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                );
+            if let Some(draw) = preview.draw {
+                let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+                let painted = bounds.clone();
+                let drag = self.drag;
+                let aspect = preview.aspect;
+                let overlay = canvas(
+                    move |b, _, _| {
+                        let width = f32::from(b.size.width).min(f32::from(b.size.height) * aspect);
+                        let size = size(px(width), px(width / aspect));
+                        let area = Bounds::new(
+                            point(
+                                b.origin.x + (b.size.width - size.width) * 0.5,
+                                b.origin.y + (b.size.height - size.height) * 0.5,
+                            ),
+                            size,
+                        );
+                        painted.set(area);
+                        area
+                    },
+                    move |_, area, window, _| {
+                        if let Some((a, b)) = drag {
+                            let selection = match draw {
+                                Draw::Mask => {
+                                    let Some(rect) = mask_bounds(area, a, b) else {
+                                        return;
+                                    };
+                                    rect
+                                }
+                                Draw::Top => Bounds::new(
+                                    area.origin,
+                                    size(area.size.width, b.y - area.origin.y),
+                                ),
+                                Draw::Bottom => Bounds::new(
+                                    point(area.origin.x, b.y),
+                                    size(area.size.width, area.bottom() - b.y),
+                                ),
+                            };
+                            window.paint_quad(quad(
+                                selection,
+                                px(0.),
+                                rgba(0x000000a0),
+                                px(1.),
+                                rgb(0xffffff),
+                                BorderStyle::Solid,
+                            ));
+                        }
+                    },
+                )
+                .absolute()
+                .size_full();
+                let start = bounds.clone();
+                let movement = bounds.clone();
+                let finish = move |view: &mut Self,
+                                   e: &MouseUpEvent,
+                                   window: &mut Window,
+                                   cx: &mut Context<Self>| {
+                    let Some((start, _)) = view.drag.take() else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    if let Some(rule) =
+                        selection(draw, view.picture, bounds.get(), start, e.position)
+                    {
+                        view.apply_picture(rule, window, cx);
+                    } else {
+                        if draw != Draw::Mask {
+                            view.status = Some((
+                                BarTone::Danger,
+                                t(
+                                    "上下裁线之间需要保留画面。",
+                                    "Leave space between the two crop lines.",
+                                )
+                                .into(),
+                            ));
+                        }
+                        cx.notify();
+                    }
+                };
+                picture = picture
+                    .cursor(CursorStyle::Crosshair)
+                    .child(overlay)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |v, e: &MouseDownEvent, _, cx| {
+                            let area = start.get();
+                            if draw == Draw::Mask || area.contains(&e.position) {
+                                let p = clamp_point(area, e.position);
+                                v.drag = Some((p, p));
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, _, cx| {
+                        if let Some((a, _)) = v.drag {
+                            v.drag = Some((a, clamp_point(movement.get(), e.position)));
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(finish.clone()))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(finish));
+            }
+            picture
+        } else {
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .items_center()
+                .justify_center()
+                .rounded(tokens.px("radius-md"))
+                .bg(tokens.color("surface"))
+                .border_1()
+                .border_color(cx.theme().border)
+                .p(tokens.px("space-6"))
+                .child(
+                    div()
+                        .max_w(px(360.))
+                        .text_center()
+                        .text_size(tokens.px("text-sm"))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(
+                            "选择待处理媒体后自动预览，也可指定一张照片或一段视频作为样片。",
+                            "Choose source media for an automatic preview, or select a sample photo or video.",
+                        )),
+                )
+        };
+
+        let sample_caption = self
+            .preview
+            .as_ref()
+            .map(|p| {
+                p.key
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .or_else(|| {
+                self.sample
+                    .as_ref()
+                    .filter(|_| self.preview_stop.is_none())
+                    .map(|p| p.display().to_string())
+            })
+            .unwrap_or_else(|| t("未加载样片", "No sample loaded").into());
+
+        let draw_hint = active_draw.map(|draw| match draw {
+            Draw::Top => t(
+                "点击水印下沿，裁掉上方画面",
+                "Click below the watermark to crop the top",
+            ),
+            Draw::Bottom => t(
+                "点击水印上沿，裁掉下方画面",
+                "Click above the watermark to crop the bottom",
+            ),
+            Draw::Mask => t(
+                "拖动框选黑色遮挡区域，可拖出画面贴边",
+                "Drag to mask. Drag past the frame to reach its edge.",
+            ),
+        });
+        let right_canvas = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(tokens.color("preview-canvas"))
+            .p(tokens.px("space-5"))
+            .gap(tokens.px("space-3"))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap(tokens.px("space-3"))
+                    .flex_wrap()
+                    .child(toolbar_left)
+                    .child(toolbar_right),
+            )
+            .child(stage)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap(tokens.px("space-3"))
+                    .text_size(tokens.px("text-xs"))
+                    .text_color(cx.theme().muted_foreground)
+                    .when_some(draw_hint, |row, hint| row.child(hint))
+                    .when(draw_hint.is_none(), |row| {
+                        row.child(div().flex_1().min_w_0().truncate().child(sample_caption))
+                            .child(div().flex_shrink_0().child(rule))
+                    }),
+            );
+
+        // ── Bottom unified Run Bar ──────────────────────────────────────────────
+        let ffmpeg_status = cx
+            .global::<Settings>()
+            .value("redaction.tools")
+            .map(|dir| format!("FFmpeg: {dir}"))
+            .unwrap_or_else(|| t("FFmpeg：自动查找", "FFmpeg: auto-detect").into());
+        let running = self.stop.is_some();
+        let selected_count = self.source.paths(self.gps_only).len();
+        let ready = !busy
+            && !pending
+            && active_draw.is_none()
+            && selected_count > 0
+            && self.destination.is_some();
+        let (bar_tone, bar_title, bar_detail) = if running {
+            let detail = self
+                .status
+                .as_ref()
+                .map(|(_, text)| text.clone())
+                .unwrap_or_default();
+            (
+                BarTone::Running,
+                t("正在导出媒体副本…", "Exporting media copies…").to_owned(),
+                detail,
+            )
+        } else if let Some(message) = self.source.notice(self.gps_only) {
+            let tone = if matches!(self.source, Source::Reading(_)) {
+                BarTone::Idle
+            } else {
+                BarTone::Warning
+            };
+            (tone, message.to_owned(), ffmpeg_status)
+        } else if pending {
+            let hint = if draft.is_some() {
+                t("请先应用修改后的区域。", "Apply the edited region first.")
+            } else {
+                t(
+                    "请检查区域百分比，或选择画面处理方式。",
+                    "Check the percentages or choose a picture rule.",
+                )
+            };
+            (BarTone::Warning, hint.to_owned(), ffmpeg_status)
+        } else if let Some((tone, text)) = &self.status {
+            (*tone, text.clone(), ffmpeg_status)
+        } else if active_draw.is_some() {
+            (
+                BarTone::Idle,
+                t(
+                    "完成选区，或点「预览当前规则」退出。",
+                    "Finish drawing or click Preview rule to exit.",
+                )
+                .to_owned(),
+                ffmpeg_status,
+            )
+        } else if ready {
+            (
+                BarTone::Idle,
+                format!(
+                    "{} {} {}",
+                    t("就绪：将处理", "Ready:"),
+                    count(selected_count),
+                    t("项输入", "input(s)")
+                ),
+                ffmpeg_status,
+            )
+        } else {
+            (
+                BarTone::Idle,
+                t(
+                    "请选择待处理媒体与输出文件夹",
+                    "Choose source media and an output folder",
+                )
+                .to_owned(),
+                ffmpeg_status,
+            )
+        };
+        let bar = Bar {
+            tone: bar_tone,
+            title: bar_title,
+            detail: bar_detail,
+            progress: running.then_some(None),
+            command: String::new(),
+            copied: false,
+            button: if running {
+                t("取消导出", "Cancel export")
+            } else {
+                t("导出媒体副本", "Export media copies")
+            },
+            shortcut: "",
+            enabled: running || ready,
+            secondary: (!busy).then_some(t("FFmpeg 目录…", "FFmpeg folder…")),
+        };
+
+        let stop_handle = self.stop.clone();
+        let run_action = cx.listener(move |view, _, _, cx| {
+            if let Some(stop) = &stop_handle {
+                stop.store(true, Ordering::Relaxed);
+            } else {
+                view.run(cx);
+            }
+        });
+        let ffmpeg_action = cx.listener(|_, _, window, cx| {
+            pick_folder(window, cx, |view: &mut Self, path, _, cx| {
+                Settings::update(cx, |settings| {
+                    settings.set_value("redaction.tools", path.to_string_lossy())
+                });
+                if view.sample.as_deref().is_some_and(video::is_video) {
+                    view.preview(None, cx);
+                } else {
+                    view.reset_result(cx);
+                }
+            })
+        });
+
+        v_flex()
+            .size_full()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(left_rail)
+                    .child(right_canvas),
+            )
+            .child(run_bar(
+                bar,
+                None,
+                vp.page_pad_x,
+                run_action,
+                ffmpeg_action,
+                |_, _, _| {},
+                cx,
+            ))
+    }
+}
+
+fn report_tone(cancelled: bool, error_count: usize) -> BarTone {
+    if error_count > 0 {
+        BarTone::Warning
+    } else if cancelled {
+        BarTone::Idle
+    } else {
+        BarTone::Success
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BarTone, report_tone};
+
+    #[test]
+    fn report_tone_distinguishes_success_warning_and_cancel() {
+        assert_eq!(report_tone(false, 0), BarTone::Success);
+        assert_eq!(report_tone(false, 2), BarTone::Warning);
+        assert_eq!(report_tone(true, 0), BarTone::Idle);
+        assert_eq!(report_tone(true, 1), BarTone::Warning);
+    }
+}

@@ -2,19 +2,19 @@
 
 整理文件的目录结构（一般为数据管理团队使用）：
 
-- 提供**位点表**（deployments.csv）时，按位点把各位点的文件整理到统一的目录；
+- 提供**布设表**（deployments.csv）时，按布设整理文件；
 - 不提供时，把文件夹里的文件摊平到一个目录。
 
 ## 输入
 
-- **项目或文件夹**：要整理的项目文件夹（按位点对齐）或任意文件夹（摊平）。
-- **位点表**（可选）：deployments.csv，其中的 deploymentID 形如 `<deploymentName>_<collection>`（可先用「重命名」统一文件夹名）。
+- **项目或文件夹**：要整理的项目文件夹（按布设对齐）或任意文件夹（摊平）。
+- **布设表**（可选）：deployments.csv，其中的 deploymentID 形如 `<deploymentName>_<collection>`（可先用「重命名」统一文件夹名）。
 - **文件类型**：媒体、图片、视频或 XMP。
 - **移动而不是复制**、**保留第一层子文件夹（摊平时）**、**先预览，不复制**（默认开启）。
 
 ## 输出
 
-- `…_serval_output/serval_align/`：整理后的文件。
+- 默认写入 `…_serval_output/serval_align/`：整理后的文件。
 
 ## 注意
 

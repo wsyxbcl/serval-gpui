@@ -7,8 +7,8 @@ use crate::screens::form::{Tone, card, help_line, segmented};
 use crate::serval::ServalStatus;
 use crate::settings::{Appearance, Settings};
 use crate::theme::TokensExt;
-use gpui_kit::component::button::{Button, ButtonGroup};
-use gpui_kit::component::checkbox::Checkbox;
+use crate::ui;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -166,7 +166,7 @@ impl Waxbill {
     pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> Div {
         let tokens = cx.tokens().clone();
         let settings = cx.default_global::<Settings>().clone();
-        let row = |label: &'static str, control: ButtonGroup| {
+        let row = |label: &'static str, control: Div| {
             h_flex()
                 .justify_between()
                 .py(tokens.px("space-2"))
@@ -182,6 +182,7 @@ impl Waxbill {
                     "language",
                     &["中文", "English"],
                     (language() == Language::English) as usize,
+                    cx,
                     cx.listener_for_index(|this, index, window, cx| {
                         this.set_language(
                             if index == 1 {
@@ -210,6 +211,7 @@ impl Waxbill {
                         Appearance::Light => 1,
                         Appearance::Dark => 2,
                     },
+                    cx,
                     cx.listener_for_index(|this, index, window, cx| {
                         let appearance =
                             [Appearance::System, Appearance::Light, Appearance::Dark][index];
@@ -217,31 +219,34 @@ impl Waxbill {
                     }),
                 ),
             ));
-        // The Caracal bridge (caracal-bridge.md): a read-only server on this computer, started on first use.
+        // The Caracal bridge (caracal-bridge.md): a loopback server scoped to the opened table.
         let caracal = card(cx)
             .gap(tokens.px("space-2"))
             .child(section_title("CARACAL", cx))
-            .child(
-                Checkbox::new("caracal-bridge")
-                    .label(t(
-                        "允许 Caracal 从本机读取所选表格和媒体",
-                        "Let Caracal read the chosen table and its media from this computer",
-                    ))
-                    .checked(crate::caracal::bridge_enabled(cx))
-                    .on_click(cx.listener(|_, on: &bool, _, cx| {
-                        let value = if *on { "1" } else { "0" };
-                        Settings::update(cx, |settings| settings.set_value("caracal_bridge", value));
-                        // Switching off also ends the access already given, not only future links.
-                        if !*on && let Some(bridge) = cx.try_global::<crate::bridge::Bridge>() {
-                            bridge.revoke_all();
-                        }
-                        cx.notify();
-                    })),
-            )
+            .child(ui::checkbox(
+                "caracal-bridge",
+                t(
+                    "允许 Caracal 从本机读取所选表格和媒体",
+                    "Let Caracal read the chosen table and its media from this computer",
+                ),
+                crate::caracal::bridge_enabled(cx),
+                false,
+                cx,
+                cx.listener(|_, _, _, cx| {
+                    let next = !crate::caracal::bridge_enabled(cx);
+                    let value = if next { "1" } else { "0" };
+                    Settings::update(cx, |settings| settings.set_value("caracal_bridge", value));
+                    // Switching off also ends the access already given, not only future links.
+                    if !next && let Some(bridge) = cx.try_global::<crate::bridge::Bridge>() {
+                        bridge.revoke_all();
+                    }
+                    cx.notify();
+                }),
+            ))
             .child(help_line(
                 t(
-                    "在 Caracal 中打开时，表格和对应的媒体直接从本机读取，数据不离开本机。浏览器首次会询问是否允许访问本地网络。",
-                    "When opening in Caracal, the table and its media are read straight from this computer and never leave it. The browser asks once to allow local network access.",
+                    "浏览器首次读取表格和媒体时会询问本地网络权限。写回现有 XMP 前，Waxbill 会显示修改内容，请你确认。",
+                    "The browser asks for local network access to read the table and media. Waxbill shows the proposed edits and asks for confirmation before writing existing XMP sidecars.",
                 ),
                 Tone::Quiet,
                 cx,

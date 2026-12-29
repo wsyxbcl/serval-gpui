@@ -8,14 +8,15 @@ use crate::i18n::{Language, count, language, t};
 use crate::repair::TableCheck;
 use crate::table::Csv;
 use crate::theme::TokensExt;
+use crate::ui;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The fields `xmp update` can change: the tag column and its update column, and the `--tag-type` / `--datetime`
 /// argument.
@@ -157,7 +158,9 @@ pub struct UpdateForm {
     csv: Entity<InputState>,
     csv_check: Entity<TableCheck>,
     mode: usize,
-    table: Option<Result<Csv, String>>,
+    table: Option<Result<Arc<Csv>, String>>,
+    preview: Option<Preview>,
+    loading: Option<Task<()>>,
     /// Write the whole table as it is (`xmp write`) instead of the xmp_update column.
     write: bool,
     fields: [bool; 4],
@@ -197,6 +200,8 @@ impl UpdateForm {
             csv,
             mode: 0,
             table: None,
+            preview: None,
+            loading: None,
             write: false,
             // Time is off by default: spreadsheet programs rewrite times (WPS saves 2026-1-5 08:03), and the table's
             // times rarely need to go back into the files.
@@ -212,16 +217,56 @@ impl UpdateForm {
     fn csv_path(&self, cx: &App) -> Option<PathBuf> {
         let value = self.csv.read(cx).value();
         let value = value.trim();
-        (!value.is_empty()).then(|| PathBuf::from(value))
+        (!value.is_empty())
+            .then(|| std::path::absolute(value).ok())
+            .flatten()
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        self.table = self
-            .csv_path(cx)
-            .filter(|p| p.is_file())
-            .map(|p| Csv::read(&p));
+        self.table = None;
         self.recheck(cx);
+        self.prepare_preview(cx);
+    }
+
+    fn prepare_preview(&mut self, cx: &mut Context<Self>) {
+        self.loading = None;
+        self.preview = None;
         cx.notify();
+        if self.write {
+            return;
+        }
+        let Some(path) = self.csv_path(cx) else {
+            return;
+        };
+        let cached = self.table.as_ref().and_then(|r| r.as_ref().ok()).cloned();
+        let mode = self.mode;
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let csv = match cached {
+                        Some(csv) => csv,
+                        None => Arc::new(Csv::read(&path)?),
+                    };
+                    let (tag, update, _) = MODES[mode];
+                    let tag = if tag == "datetime" && csv.column(tag).is_none() {
+                        "datetime_original"
+                    } else {
+                        tag
+                    };
+                    let changes = preview(&csv, tag, update, mode == 3);
+                    Ok((csv, changes))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = None;
+                this.table = Some(result.map(|(csv, changes)| {
+                    this.preview = Some(changes);
+                    csv
+                }));
+                cx.notify();
+            });
+        }));
     }
 
     /// The way of writing; the table field's hint follows it.
@@ -271,22 +316,14 @@ impl UpdateForm {
         let generation = self.check_generation;
         let program = cx
             .try_global::<crate::serval::ServalProgram>()
-            .and_then(|p| p.0.clone());
-        let csv = self.csv_path(cx).filter(|p| p.is_file());
+            .and_then(|p| p.path.clone());
+        let csv = self.csv_path(cx);
         let (Some(program), Some(csv), true, true) =
             (program, csv, self.write, self.fields.iter().any(|f| *f))
         else {
             self.check = WriteCheck::Idle;
             return;
         };
-        // A table Waxbill cannot read (not UTF-8) fails in Serval too; say why plainly.
-        if let Some(Err(err)) = &self.table {
-            self.check = WriteCheck::Failed(format!(
-                "{} {err}",
-                t("表格无法读取：", "cannot read the table:")
-            ));
-            return;
-        }
         self.check = WriteCheck::Checking;
         let args = self.write_args(&csv, true);
         let cwd = csv
@@ -317,19 +354,6 @@ impl UpdateForm {
         .detach();
     }
 
-    fn preview(&self) -> Option<Preview> {
-        let Some(Ok(csv)) = &self.table else {
-            return None;
-        };
-        let (tag, update, _) = MODES[self.mode];
-        let tag = if tag == "datetime" && csv.column("datetime").is_none() {
-            "datetime_original"
-        } else {
-            tag
-        };
-        Some(preview(csv, tag, update, self.mode == 3))
-    }
-
     fn missing_column(&self) -> Option<&'static str> {
         let Some(Ok(csv)) = &self.table else {
             return None;
@@ -352,9 +376,12 @@ impl UpdateForm {
             (_, _, kind) => args.extend(["-t".into(), kind.into()]),
         }
         args.extend(csv.as_ref().map(|p| p.to_string_lossy().into_owned()));
-        let preview = self.preview();
+        let preview = self.preview.as_ref();
         let ready = match (&csv, &self.table) {
             (None, _) => Err(t("选择修改表", "choose the table").to_string()),
+            (_, _) if self.loading.is_some() => {
+                Err(t("正在检查表格…", "Checking table…").to_string())
+            }
             (Some(_), None) => Err(t("找不到这个表格", "the table does not exist").to_string()),
             (_, Some(Err(err))) => Err(format!("{} {err}", t("表格无法读取：", "cannot read:"))),
             _ => match (self.missing_column(), preview) {
@@ -393,7 +420,6 @@ impl UpdateForm {
         let cwd = csv
             .as_ref()
             .and_then(|p| p.parent().map(Path::to_path_buf))
-            .filter(|p| p.is_dir())
             .unwrap_or_else(std::env::temp_dir);
         Plan { args, cwd, ready }
     }
@@ -409,9 +435,6 @@ impl UpdateForm {
         };
         let ready = match (&csv, &self.check) {
             (None, _) => Err(t("选择要写入的表", "choose the table to write").to_string()),
-            (Some(p), _) if !p.is_file() => {
-                Err(t("找不到这个表格", "the table does not exist").to_string())
-            }
             _ if !self.fields.iter().any(|f| *f) => {
                 Err(t("至少选择一个字段", "choose at least one field").to_string())
             }
@@ -439,7 +462,6 @@ impl UpdateForm {
         let cwd = csv
             .as_ref()
             .and_then(|p| p.parent().map(Path::to_path_buf))
-            .filter(|p| p.is_dir())
             .unwrap_or_else(std::env::temp_dir);
         Plan { args, cwd, ready }
     }
@@ -484,7 +506,7 @@ impl UpdateForm {
     }
 
     fn render_preview(&self, cx: &App) -> Option<Div> {
-        let preview = self.preview()?;
+        let preview = self.preview.as_ref()?;
         if self.missing_column().is_some() {
             return None;
         }
@@ -624,10 +646,15 @@ impl Render for UpdateForm {
         let input = card(cx).child(accept_drop(
             field(t("修改表", "Changes table"), cx)
                 .child(
-                    h_flex()
-                        .gap(tokens.px("space-2"))
-                        .child(div().flex_1().child(Input::new(&self.csv).large().disabled(self.locked).bg(tokens.color("surface"))))
-                        .child(Button::new("choose-csv").label(t("选择…", "Choose…")).outline().large().on_click(cx.listener(
+                    ui::field_row(cx)
+                        .child(div().flex_1().min_w_0().child(ui::text_input(
+                            &self.csv,
+                            self.locked,
+                            cx,
+                        )))
+                        .child(
+                            ui::outline_button("choose-csv", t("选择…", "Choose…"), self.locked, cx)
+                                .on_click(cx.listener(
                             |this, _, window, cx| {
                                 let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
                                 let input = this.csv.clone();
@@ -674,10 +701,11 @@ impl Render for UpdateForm {
                         t("整表写入", "Write the whole table"),
                     ],
                     self.write as usize,
+                    cx,
                     move |index, window, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.set_write(index == 1, window, cx);
-                            this.recheck(cx);
+                            this.read(cx);
                             cx.notify();
                         });
                     },
@@ -703,10 +731,11 @@ impl Render for UpdateForm {
                         t("时间", "Time"),
                     ],
                     self.mode,
+                    cx,
                     move |index, _, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.mode = index;
-                            cx.notify();
+                            this.prepare_preview(cx);
                         });
                     },
                 ))),
@@ -722,17 +751,20 @@ impl Render for UpdateForm {
                 ))
             })
             .children(self.render_preview(cx))
-            .when_some(csv_path.filter(|p| p.is_file()), |card, path| {
-                card.child(
-                    h_flex().child(
-                        Button::new("open-table")
-                            .outline()
-                            .compact()
-                            .label(t("打开表格", "Open the table"))
-                            .on_click(move |_, _, cx| cx.open_with_system(&path)),
-                    ),
-                )
-            });
+            .when_some(
+                csv_path.filter(|_| matches!(self.table, Some(Ok(_)))),
+                |card, path| {
+                    card.child(
+                        h_flex().child(
+                            Button::new("open-table")
+                                .outline()
+                                .compact()
+                                .label(t("打开表格", "Open the table"))
+                                .on_click(move |_, _, cx| cx.open_with_system(&path)),
+                        ),
+                    )
+                },
+            );
         v_flex()
             .gap(tokens.px("space-4"))
             .child(input)
@@ -746,28 +778,37 @@ impl UpdateForm {
         let tokens = cx.tokens().clone();
         let muted = cx.theme().muted_foreground;
         let fields = h_flex()
-            .gap(tokens.px("space-5"))
+            .flex_wrap()
+            .gap(px(18.))
             .children(FIELDS.iter().enumerate().map(|(i, (_, zh, en))| {
-                Checkbox::new(("write-field", i))
-                    .label(t(zh, en))
-                    .checked(self.fields[i])
-                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                        this.fields[i] = *on;
+                ui::checkbox(
+                    ("write-field", i),
+                    t(zh, en),
+                    self.fields[i],
+                    false,
+                    cx,
+                    cx.listener(move |this, _, _, cx| {
+                        this.fields[i] = !this.fields[i];
                         this.recheck(cx);
                         cx.notify();
-                    }))
+                    }),
+                )
             }));
-        let create = Checkbox::new("create-missing")
-            .label(t(
+        let create = ui::checkbox(
+            "create-missing",
+            t(
                 "没有 XMP 的媒体文件，从媒体文件创建",
                 "Create missing XMP files from the media files",
-            ))
-            .checked(self.create_missing)
-            .on_click(cx.listener(|this, on: &bool, _, cx| {
-                this.create_missing = *on;
+            ),
+            self.create_missing,
+            false,
+            cx,
+            cx.listener(|this, _, _, cx| {
+                this.create_missing = !this.create_missing;
                 this.recheck(cx);
                 cx.notify();
-            }));
+            }),
+        );
         let number = |summary: &serde_json::Map<String, serde_json::Value>, key: &str| {
             summary.get(key).and_then(|v| v.as_u64()).unwrap_or(0) as usize
         };
@@ -934,6 +975,11 @@ fn dry_run(program: &Path, args: &[String], cwd: &Path) -> WriteCheck {
             _ => {}
         }
     }
+    if problems.is_empty() && (!output.status.success() || failure.is_some()) {
+        return WriteCheck::Failed(
+            failure.unwrap_or_else(|| t("检查失败", "The check failed").to_owned()),
+        );
+    }
     match (summary, problems.is_empty()) {
         (Some(summary), _) => WriteCheck::Done { summary, problems },
         (None, false) => WriteCheck::Done {
@@ -950,6 +996,40 @@ fn dry_run(program: &Path, args: &[String], cwd: &Path) -> WriteCheck {
 mod tests {
     use super::preview;
     use crate::table::Csv;
+
+    #[gpui_kit::test]
+    fn switching_fields_invalidates_the_previous_update(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(gpui_kit::component::ThemeMode::Light, cx);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("edit.csv");
+        std::fs::write(
+            &csv,
+            "path,species,xmp_update,datetime,xmp_update_datetime\na.jpg.xmp,Fox,Pika,,\n",
+        )
+        .unwrap();
+        let (form, cx) = cx.add_window_view(super::UpdateForm::new);
+        form.update_in(cx, |view, window, cx| {
+            view.csv.update(cx, |input, cx| {
+                input.set_value(csv.display().to_string(), window, cx)
+            });
+            view.read(cx);
+        });
+        cx.run_until_parked();
+        form.update_in(cx, |view, _, cx| {
+            assert!(view.plan(cx).ready.is_ok());
+            view.mode = 3;
+            view.prepare_preview(cx);
+            assert!(view.plan(cx).ready.is_err());
+        });
+        cx.run_until_parked();
+        form.update_in(cx, |view, _, cx| {
+            assert_eq!(view.preview.as_ref().unwrap().files, 0);
+            assert!(view.plan(cx).ready.is_err());
+        });
+    }
 
     #[test]
     fn preview_groups_per_file_and_marks_conflicts_like_serval() {

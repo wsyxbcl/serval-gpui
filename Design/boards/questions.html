@@ -18,23 +18,23 @@
 <p class="board-note">Rules: <code>spec/questions.md</code>, <code>spec/serval-protocol.md</code>. Everything Serval used to ask while running is answered in the form before Run and passed as flags, except the two questions that depend on what the run finds: conflicts (in <code>run-states</code>) and identified species (③). Path levels are chosen on a real sample path read from the input; Serval's own guess is preselected.</p>
 
 <div class="state" data-state="capture-ready">
-  <div class="state-label">① capture-ready <code>独立捕获：部署层级在样例路径上点选；参数都是普通字段</code></div>
+  <div class="state-label">① capture-ready <code>独立捕获：优先使用 deploymentID，缺省时从路径选层，同名目录按父路径区分</code></div>
   <div class="window" data-active="capture">
     <div class="main">
       <div class="scroll"><div class="content mini-form">
         <h2 class="screen-title">独立捕获</h2>
-        <p class="screen-sub">按时间间隔把连续拍到的记录合并为独立捕获，统计每个部署、每个物种的捕获次数。 <a>帮助</a></p>
+        <p class="screen-sub">按时间间隔把连续拍到的记录合并为独立捕获，统计每个布设、每个物种的捕获次数。 <a>帮助</a></p>
         <div class="card">
           <div class="field"><label>标签表</label>
             <div class="path-input"><div class="input"><span class="value">/data/2024_spring_serval_output/serval_observe/tags_2024_spring.csv</span></div><span class="btn">选择…</span></div>
             <div class="help">14,106 行 · 也可以选择 Camtrap DP 的 observations.csv</div></div>
-          <div class="field"><label>部署所在的文件夹层级</label>
+          <div class="field"><label>布设所在的文件夹层级</label>
             <div class="pathbar"><span class="seg pick">data</span><span class="sep">/</span><span class="seg pick">2024_spring</span><span class="sep">/</span><span class="seg pick">col_a</span><span class="sep">/</span><span class="seg on">dep01_col_a</span><span class="sep">/</span><span class="seg pick">100MEDIA</span><span class="sep">/</span><span class="seg file">IMG_0001.JPG</span></div>
-            <div class="picked-note">点选路径中代表部署的一层。已选 <b>dep01_col_a</b>（自动识别）· 表中共有 <b>42</b> 个部署</div></div>
+            <div class="picked-note">已自动选择第 4 层 · 表中 <b>42</b> 个布设</div><div class="help">▸ 查看布设（42）</div></div>
         </div>
         <div class="card">
           <div class="field"><label>独立性间隔</label>
-            <div style="display:flex;gap:8px;align-items:center"><div class="input small"><span class="value">30</span><span class="suffix">分钟</span></div><span class="help" style="margin:0">同一部署、同一物种两条记录相隔不少于此时间，才算两次独立捕获。</span></div></div>
+            <div style="display:flex;gap:8px;align-items:center"><div class="input small"><span class="value">30</span><span class="suffix">分钟</span></div><span class="help" style="margin:0">同一布设、同一物种两条记录相隔不少于此时间，才算两次独立捕获。</span></div></div>
           <div class="field"><label>间隔从哪条记录算起</label>
             <div><span class="radio on">上一条记录</span><div class="choice-help">每条记录都重新计时（默认）</div></div>
             <div style="margin-top:6px"><span class="radio">上一条独立记录</span><div class="choice-help">只在已计为独立的记录处重新计时</div></div></div>
@@ -45,14 +45,14 @@
         </div>
       </div></div>
       <div class="runbar">
-        <div class="status"><div class="line"><span class="dot"></span><b>就绪</b>· 42 个部署 · 30 分钟 · 按物种</div>
+        <div class="status"><div class="line"><span class="dot"></span><b>就绪</b>· 42 个布设 · 30 分钟 · 按物种</div>
           <div class="cmd">serval capture --min-gap 30 --measure-from last-record --by species --deployment-level 4 --event -o …/serval_capture …/tags_2024_spring.csv</div></div>
         <span class="btn ghost">复制命令</span>
         <span class="btn primary wide">运行 <span class="kbd">Ctrl+Enter</span></span>
       </div>
     </div>
   </div>
-  <div class="state-note">The sample is the first path in the CSV. Level numbering follows Serval's rule (components counted from the root, as <code>--deployment-level</code> expects); Waxbill counts the distinct values at that level to confirm the choice.</div>
+  <div class="state-note">Use the deepest sample for manual selection. Repeated names keep their parent paths. A populated <code>deploymentID</code> column replaces the picker.</div>
 </div>
 
 <div class="state" data-state="extract-keep-dirs">
@@ -65,7 +65,7 @@
         <div class="card">
           <div class="field"><label>保留的文件夹</label>
             <div class="pathbar"><span class="seg pick">只要文件</span><span class="sep">│</span><span class="seg pick">data</span><span class="sep">/</span><span class="seg pick">2024_spring</span><span class="sep">/</span><span class="seg pick">col_a</span><span class="sep">/</span><span class="seg on">dep01_col_a</span><span class="sep">/</span><span class="seg kept">100MEDIA</span><span class="sep">/</span><span class="seg file">IMG_0001.JPG</span></div>
-            <div class="picked-note">从 <b>dep01_col_a</b> 开始保留 2 层。输出示例：<br><span style="font-family:var(--font-mono)">…/serval_extract/20261008101530_雪豹/<b>dep01_col_a/100MEDIA</b>/雪豹__SL01__IMG_0001.JPG</span></div></div>
+            <div class="picked-note">从 <b>dep01_col_a</b> 开始保留 2 层。输出示例：<br><span style="font-family:var(--font-mono)">…/serval_extract/20261008_雪豹/<b>dep01_col_a/100MEDIA</b>/雪豹__SL01__IMG_0001.JPG</span></div></div>
           <div class="field"><label>整理方式</label>
             <div class="choice-row"><span class="check">按物种分子文件夹</span><span class="check on">文件名加上标签</span></div>
             <div class="help">文件名格式：物种__个体__原文件名，多个值用 + 连接，例如 雪豹+岩羊__SL01__IMG_0001.JPG</div></div>
@@ -73,7 +73,7 @@
       </div></div>
       <div class="runbar">
         <div class="status"><div class="line"><span class="dot"></span><b>就绪</b>· 1,500 条记录</div>
-          <div class="cmd">serval extract -f species -v 雪豹 --keep-dirs 2 --rename -o …/serval_extract …/tags_2024_spring.csv</div></div>
+          <div class="cmd">serval extract -f species -v 雪豹 --keep-dirs 2 --rename -o …/serval_extract/20261008_雪豹 …/tags_2024_spring.csv</div></div>
         <span class="btn ghost">复制命令</span>
         <span class="btn primary wide">运行 <span class="kbd">Ctrl+Enter</span></span>
       </div>
@@ -110,6 +110,37 @@
     </div>
   </div>
   <div class="state-note">Shown only when Serval reports unresolved images (the <code>unresolved</code> event carries the species involved, with counts and the individual IDs seen). The rerun repeats the scan, so the button shows the last run's duration. "先不处理" keeps the result as it is (every individual paired with every species in those 6 images) with the banner from <code>run-states</code> ⑧.</div>
+</div>
+
+<div class="state" id="xmp-init" data-state="xmp-init">
+  <div class="state-label">④ xmp-init <code>持续收集时可取消生成完整信息表</code></div>
+  <div class="window compact" data-active="init">
+    <div class="main">
+      <div class="scroll"><div class="content mini-form">
+        <h2 class="screen-title">XMP 初始化</h2>
+        <p class="screen-sub">为照片和视频补建缺失的 XMP 文件，保留已有文件。 <a>帮助</a></p>
+        <div class="card">
+          <div class="field"><label>媒体文件夹</label>
+            <div class="path-input"><div class="input"><span class="value">/data/2024_spring</span></div><span class="btn">选择…</span></div>
+          </div>
+          <div class="field"><label>选项</label>
+            <div class="choice-row"><span class="check on">生成完整信息表</span></div>
+            <div class="choice-help">汇总全部媒体的拍摄时间和 GPS。取消勾选可跳过已有 XMP，不生成表格。</div>
+          </div>
+        </div>
+        <div class="card"><div class="field"><label>输出位置</label>
+          <div class="path-input"><div class="input"><span class="value">/data/2024_spring_serval_output/serval_init</span><span class="suffix">默认</span></div><span class="btn">更改…</span></div>
+        </div></div>
+      </div></div>
+      <div class="runbar">
+        <div class="status"><div class="line"><span class="dot"></span><b>就绪</b> · 200 个媒体文件，已有 150 个 XMP</div>
+          <div class="cmd">serval xmp init --info -o …/serval_init /data/2024_spring</div></div>
+        <span class="btn ghost">复制命令</span>
+        <span class="btn primary wide">运行 <span class="kbd">Ctrl+Enter</span></span>
+      </div>
+    </div>
+  </div>
+  <div class="state-note">Clearing the checkbox hides the output card. The command becomes <code>serval xmp init /data/2024_spring</code>. Existing XMP files are skipped without reading their contents.</div>
 </div>
 
 <script src="components.js"></script>

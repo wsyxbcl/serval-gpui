@@ -24,6 +24,7 @@ SECTIONS = [
     ("独立捕获 capture", ["screens/capture.rs"]),
     ("查看媒体 browse", ["browse/mod.rs", "browse/records.rs", "browse/review.rs"]),
     ("XMP 更新 update", ["screens/update.rs"]),
+    ("XMP 备份 backups", ["screens/backups.rs"]),
     ("媒体提取 extract", ["screens/extract.rs"]),
     ("Spec-driven screens: XMP 初始化, 元数据同步, XMP 导出, 重命名, 路径对齐, XMP 删除", ["screens/simple.rs"]),
     ("物种名替换 translate", ["screens/translate.rs"]),

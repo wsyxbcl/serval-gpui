@@ -35,7 +35,7 @@ impl ServalStatus {
 /// background.
 pub fn find(chosen: Option<PathBuf>) -> ServalStatus {
     let mut first = None;
-    for program in [chosen, next_to_waxbill(), find_on_path()]
+    for program in [chosen, next_to_waxbill(), Some(program_name().into())]
         .into_iter()
         .flatten()
     {
@@ -65,6 +65,10 @@ fn next_to_waxbill() -> Option<PathBuf> {
 }
 
 pub fn check(program: PathBuf) -> ServalStatus {
+    // Jobs change their working directory. Run the same executable we probed at launch.
+    let Some(program) = resolve(&program) else {
+        return ServalStatus::Missing;
+    };
     let version = crate::runner::background_command(&program)
         .arg("--version")
         .output()
@@ -86,10 +90,29 @@ pub fn check(program: PathBuf) -> ServalStatus {
     }
 }
 
-fn find_on_path() -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(program_name()))
-        .find(|path| path.is_file())
+fn resolve(program: &Path) -> Option<PathBuf> {
+    // "./serval" is an explicit path even though it has only one normal component.
+    if program.parent()?.as_os_str().is_empty() {
+        let mut name = program.to_owned();
+        if cfg!(windows) && name.extension().is_none() {
+            name.set_extension("exe");
+        }
+        let path = std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|dir| dir.join(&name))
+            .find(|p| {
+                let Ok(meta) = p.metadata() else { return false };
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if meta.permissions().mode() & 0o111 == 0 {
+                        return false;
+                    }
+                }
+                meta.is_file()
+            })?;
+        return std::path::absolute(path).ok();
+    }
+    std::path::absolute(program).ok()
 }
 
 fn parse_version(version: &str) -> Option<(u32, u32, u32)> {
@@ -98,6 +121,9 @@ fn parse_version(version: &str) -> Option<(u32, u32, u32)> {
 }
 
 /// The Serval program in use, for work started outside a run (the write preview), set when Serval is found.
-pub struct ServalProgram(pub Option<PathBuf>);
+pub struct ServalProgram {
+    pub path: Option<PathBuf>,
+    pub writeback: bool,
+}
 
 impl Global for ServalProgram {}

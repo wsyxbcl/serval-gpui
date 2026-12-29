@@ -169,7 +169,7 @@ impl Running {
 /// Linux: the kernel sends Serval SIGTERM when the thread that started it ends (runs start on Waxbill's main
 /// thread, which lives as long as Waxbill). Windows: see `job`. macOS has no such mechanism; Serval finishes there.
 #[cfg(target_os = "linux")]
-fn bound_to_waxbill(command: &mut Command) {
+pub(crate) fn bound_to_waxbill(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: prctl is async-signal-safe, as pre_exec requires.
     unsafe {
@@ -181,13 +181,13 @@ fn bound_to_waxbill(command: &mut Command) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn bound_to_waxbill(_command: &mut Command) {}
+pub(crate) fn bound_to_waxbill(_command: &mut Command) {}
 
 /// Windows: Serval runs in a job object that ends its processes when the job's last handle closes; Waxbill holds
 /// that handle, so the system closes it when Waxbill exits for any reason. Only Serval is in the job: files Waxbill
 /// opens in other programs are not.
 #[cfg(windows)]
-mod job {
+pub(crate) mod job {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{

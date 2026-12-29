@@ -10,7 +10,7 @@
 
 ## 输出
 
-- `…_serval_output/serval_translate/`：替换后的表，原表不变。
+- 默认写入 `…_serval_output/serval_translate/`：替换后的表，原表不变。
 
 ## 注意
 

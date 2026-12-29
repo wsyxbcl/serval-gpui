@@ -54,8 +54,8 @@ next run):
 - Warnings: the count in the banner title, the list (path, reason) below it, at most 200 rows with "另外 N 条".
 - When a run ends on the screen in view, the page scrolls to the top, where its results are; switching screens
   also starts each screen at its top. (2026-10-23)
-- 打开输出文件夹 above the files opens the folder the run wrote into (its `-o`, else the results' folder), with
-  everything in it, not only the tables listed. (2026-10-16)
+- 打开输出文件夹 opens the command destination or, when inferred, the folder containing the results.
+  Keep it available after a successful XMP export even when Serval only reports counts.
 - Files: one row per `output` event — name, size or row count, "预览" (CSV: a table view), "打开". A folder row
   opens the folder.
 - Extra notices that need an action get their own banner with that action, e.g. unresolved identified species:
@@ -75,11 +75,22 @@ The result area is kept until the next run of that screen starts, and is not res
   `/data/2024_spring` → `/data/2024_spring_serval_output/serval_observe/`; input CSV
   `/data/2024_spring_serval_output/serval_observe/tags.csv` → stays in `/data/2024_spring_serval_output/` (a CSV
   already inside a `*_serval_output` folder keeps that root).
-- The field shows the resolved path with "默认"; "更改…" sets a custom one, which is remembered per command.
-- Waxbill always passes `-o` and starts Serval with the output folder's parent as working directory, so nothing
-  is written next to the app (finding G1).
-- `xmp init` gets `-o` too (its table); `rename`, `xmp update`, `xmp sync`, `xmp remove` write only next to the
-  data, and their run log goes to the output root.
+- The output field shows the same destination as the command’s `-o` or XMP copy’s positional destination. With 默认, extract adds
+  a dated filter folder under `serval_extract`. 更改… selects the **final folder** for this form.
+  Write directly there without adding command or date folders. 恢复默认 restores the generated path.
+  Keep explicit source hierarchy, event and species grouping inside either destination.
+- Start Serval in the closest existing directory at or above the default root or custom folder.
+  This keeps run logs away from the application directory.
+- XMP 初始化 uses the standard options checkbox 生成完整信息表, checked by default. See
+  [xmp-init](../boards/questions.html#xmp-init). Remember the choice with the other form options.
+  Checked, show the output card and pass `--info -o <destination>` for a whole-folder time and GPS report.
+  Unchecked, hide the card, ignore any custom output location and pass neither flag. Only missing
+  sidecars are created. The run summary still reports created, existing and failed counts.
+- Detect `--info` in `xmp init --help`. Older supported versions write the report unconditionally.
+  Keep the checkbox checked and disabled for them, explain why and use the original `-o` command.
+  Preserve the user's preference when switching programs.
+- `rename`, `xmp update`, `xmp sync` and `xmp remove` write only next to the data, and their run log
+  goes to the output root.
 
 ## 6. Pausing and cancelling
 
@@ -92,3 +103,16 @@ The result area is kept until the next run of that screen starts, and is not res
   written there in the meantime stay. While the question is open nothing starts or stops, and the deletion
   removes only the run it was asked about.
 - Closing the window while a command runs asks "停止并退出 / 继续运行".
+
+## Backup batches
+
+Open **更多维护工具 → XMP 备份** ([board](../boards/backups.html)). Use the centered command form
+and shared 34px controls. Selecting a folder requests a read-only inventory from Serval in the
+background. A compact switch chooses cleanup or restore. Radio rows show the local write time,
+a distinguishing suffix and the number of backups. Older backups are grouped by timestamp.
+
+Cleanup initially selects all batches. Restore requires choosing one batch. Keep the affected
+count and the consequence beside a fresh confirmation checkbox. Only the bottom Run button
+executes changes. Changing the folder, program, operation or batch clears confirmation.
+Refresh the inventory after a run, including interruption and partial failure. Never persist
+a confirmation or a batch selection across launches.

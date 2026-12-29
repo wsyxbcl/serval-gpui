@@ -1,6 +1,6 @@
 [package]
 name = "maze-serval-gpui"
-version = "2.1.0-rc.1"
+version = "2.1.0-rc.7"
 edition = "2024"
 default-run = "waxbill"
 description = "Waxbill: a desktop app for Serval, the camera-trap data tool."
@@ -11,20 +11,32 @@ repository = "https://github.com/wsyxbcl/serval-gpui"
 name = "waxbill"
 path = "src/main.rs"
 
+[features]
+# Optional development and UI-automation features (all off by default; never enabled in release builds).
+driver = ["gpui-kit/driver"]
+hot-reload = ["gpui-kit/hot-reload"]
+inspector = ["gpui-kit/inspector"]
+
 [dependencies]
+kamadak-exif = "0.6.2"
+roxmltree = "0.21"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 csv = "1"
+serval-core = { git = "https://github.com/wsyxbcl/Serval.git", rev = "2f18f09e616a4e10acaa18516e8f492598d895d0", default-features = false }
 # GBK and UTF-16 tables from Excel (repair.rs).
 encoding_rs = "0.8"
-# Pinned exactly: gpui-kit follows weekly GPUI snapshots (W01).
-gpui-kit = "=0.7.1"
+# SemVer 1.x backed by official standalone gpui 0.3.0 (W01).
+gpui-kit = "1.1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The Caracal bridge (bridge.rs): a loopback server and its session tokens.
+async-channel = "2"
 tiny_http = "0.12"
 getrandom = "0.3"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 # Serval ends with Waxbill (runner.rs).
 libc = "0.2"
 
@@ -33,10 +45,23 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 # Rendering tests (results.rs: the log scrolls inside the scrolling page).
-gpui-kit = { version = "=0.7.1", features = ["test-support"] }
+gpui-kit = { version = "1.1.0", features = ["test-support"] }
 
 [build-dependencies]
 embed-resource = "3.0.2"
+
+# JPEG decode and resize dominate sample previews in development builds.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.moxcms]
+opt-level = 3
 
 # Release builds (CI and local): the whole program optimised together, symbols stripped. Slower to build, faster
 # and smaller to run.

@@ -18,7 +18,10 @@ const NAV = [
   { id: "sync", icon: "⇄", label: "元数据同步" },
   { group: "工具" },
   { id: "extract", icon: "⇲", label: "媒体提取" },
+  { id: "redaction", icon: "◧", label: "媒体脱敏" },
+  { id: "transcode", icon: "⇆", label: "媒体转码" },
   { id: "copy", icon: "⧉", label: "XMP 导出" },
+  { id: "backups", icon: "↶", label: "XMP 备份" },
   { id: "remove", icon: "⌫", label: "XMP 删除" },
 ];
 

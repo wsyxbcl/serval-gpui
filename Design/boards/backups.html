@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Waxbill · XMP backups</title>
+<link rel="stylesheet" href="components.css">
+<style>
+.batch { display:flex; align-items:center; height:var(--field-h); }
+</style>
+</head>
+<body>
+<h1 class="board">XMP backups</h1>
+<p class="board-note">Maintenance tools · Centered form · <code>spec/run.md</code></p>
+<div class="state" data-state="xmp-backups">
+  <div class="state-label">xmp-backups <code>选择目录后先预览批次，确认后才允许执行</code></div>
+  <div class="window" data-active="backups">
+    <div class="main">
+      <div class="scroll"><div class="content">
+        <h2 class="screen-title">XMP 备份</h2>
+        <p class="screen-sub">按批次清理备份，或将整份 XMP 恢复到写入前的状态。 <a>帮助</a></p>
+        <div class="card">
+          <div class="field"><label>媒体文件夹</label>
+            <div class="path-input"><div class="input"><span class="value">/data/2024_spring</span></div><span class="btn">选择…</span><span class="btn">刷新</span></div>
+            <div class="help">找到 2 个批次，共 185 份备份</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="field"><label>操作</label><span class="segmented"><span class="on">清理备份</span><span>恢复 XMP</span></span></div>
+          <div class="field"><label>备份批次</label>
+            <div class="batch"><span class="radio on">全部批次 · 185 份</span></div>
+            <div class="batch"><span class="radio">2026-12-20 14:20:30 · 125 份</span></div>
+            <div class="batch"><span class="radio">2026-12-12 10:05:30 · 60 份</span></div>
+          </div>
+        </div>
+        <div class="card"><span class="check">确认永久删除 185 份备份</span>
+          <div class="help">保留媒体和当前 XMP。即使原 XMP 已丢失，选中的备份也会永久删除。</div>
+        </div>
+      </div></div>
+      <div class="runbar">
+        <div class="status"><div class="line"><span class="dot"></span><b>未就绪</b> · 请先确认操作</div>
+          <div class="cmd">serval xmp backup clean /data/2024_spring</div></div>
+        <span class="btn ghost">复制命令</span><span class="btn primary wide disabled">运行</span>
+      </div>
+    </div>
+  </div>
+  <div class="state-note">Restore requires a single batch. Changing scope clears approval. A new backup preserves the previous sidecar.</div>
+</div>
+<script src="components.js"></script>
+</body>
+</html>

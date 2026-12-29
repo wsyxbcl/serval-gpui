@@ -6,7 +6,7 @@ place and the status changes here.
 
 | No. | Topic | Status | Where |
 | --- | --- | --- | --- |
-| W01 | Move to `gpui-kit` 0.7 (gpui-pre + gpui-component), pinned to an exact version | Confirmed 2026-10-08 | [appearance](appearance.md) |
+| W01 | Move to `gpui-kit` 1.1 (official standalone `gpui 0.3.0` + `gpui-component`), SemVer-compatible with `Cargo.lock` pinning | Confirmed 2026-10-08; upgraded from 0.7 on 2026-12-26 | [appearance](appearance.md) |
 | W02 | Default output next to the input, not inside it | Confirmed 2026-10-08 | [run](run.md#output-location) |
 | W03 | Waxbill passes every answer as a flag; Serval prompts only remain for the terminal; no two-way protocol | Confirmed 2026-10-08 | [serval-protocol](serval-protocol.md), [questions](questions.md) |
 | W04 | Redesign, with this directory as the source | Confirmed 2026-10-08 | this directory |

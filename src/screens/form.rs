@@ -3,23 +3,16 @@
 
 use crate::i18n::t;
 use crate::theme::TokensExt;
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Selectable as _, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 
-/// A white card holding one group of fields.
+/// A lightweight form section holding one group of fields (delegated to `ui::section`).
 pub fn card(cx: &App) -> Div {
-    let tokens = cx.tokens();
-    v_flex()
-        .gap(tokens.px("space-4"))
-        .p(tokens.px("space-5"))
-        .bg(tokens.color("surface"))
-        .border_1()
-        .border_color(cx.theme().border)
-        .rounded(tokens.px("radius-md"))
+    crate::ui::section(cx)
 }
 
 /// A field: its label above, its control and help lines below.
@@ -62,14 +55,21 @@ const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png"];
 const VIDEO_EXTENSIONS: &[&str] = &["avi", "mp4", "mov"];
 
 /// Count media and sidecars under `dir`, skipping Serval's own output folders (as Serval does).
-pub fn count_folder(dir: &Path) -> FolderCount {
+pub fn count_folder(dir: &Path, stop: &std::sync::atomic::AtomicBool) -> FolderCount {
+    use std::sync::atomic::Ordering;
     let mut count = FolderCount::default();
     let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
+            if stop.load(Ordering::Relaxed) {
+                return count;
+            }
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_lowercase();
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
@@ -94,19 +94,34 @@ pub fn count_folder(dir: &Path) -> FolderCount {
 /// Let a path field take a folder or file dropped from the file manager: the first path fills `input` as if it
 /// had been typed, so the form reacts through its usual `InputEvent::Change` subscription.
 pub fn accept_drop(field: Div, input: &Entity<InputState>, cx: &App) -> Div {
-    let tokens = cx.tokens();
-    let tint = tokens.color("info-soft");
     let input = input.clone();
+    accept_path_drop(field, cx, move |path, window, cx| {
+        input.update(cx, |input, cx| {
+            input.set_value(path.to_string_lossy().to_string(), window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    })
+}
+
+/// Share the drop target with forms that store native paths directly.
+pub fn accept_path_drop(
+    field: Div,
+    cx: &App,
+    apply: impl Fn(&Path, &mut Window, &mut App) + 'static,
+) -> Div {
+    let tokens = cx.tokens();
+    let tint = tokens.color("segmented-active-bg");
+    let accent = tokens.color("accent");
     field
-        .rounded(tokens.px("radius-sm"))
-        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(tint))
+        .p(px(4.))
+        .mx(px(-4.))
+        .rounded(tokens.px("radius-md"))
+        .border_1()
+        .border_color(transparent_black())
+        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(tint).border_color(accent))
         .on_drop(move |paths: &ExternalPaths, window, cx| {
             if let Some(path) = paths.paths().first() {
-                let path = path.to_string_lossy().to_string();
-                input.update(cx, |input, cx| {
-                    input.set_value(path, window, cx);
-                    cx.emit(InputEvent::Change);
-                });
+                apply(path, window, cx);
             }
         })
 }
@@ -133,66 +148,33 @@ pub fn pick_folder<V: 'static>(
     .detach();
 }
 
-/// The output location field (run.md §5): the resolved root, "默认" or "自定义", "更改…", and "恢复默认" for a
-/// custom one. `root` is `None` until the input is chosen.
+/// The output location field (run.md §5): the resolved destination, "默认" or "自定义", "更改…", and "恢复默认" for a
+/// custom one. `destination` is `None` until an input or custom folder is chosen.
 pub fn output_field<V: 'static>(
-    root: Option<&Path>,
+    destination: Option<&Path>,
     custom: bool,
     cx: &mut Context<V>,
     on_change: impl Fn(&mut V, Option<PathBuf>, &mut Context<V>) + Clone + 'static,
 ) -> Div {
     let tokens = cx.tokens().clone();
-    let muted = cx.theme().muted_foreground;
     let change = on_change.clone();
     field(t("输出位置", "Output location"), cx)
         .child(
-            h_flex()
-                .gap(tokens.px("space-2"))
+            crate::ui::field_row(cx)
+                .child(crate::ui::path_display(
+                    destination.map(|p| p.to_string_lossy().to_string()),
+                    t("选择输入后确定", "Set after choosing the input"),
+                    destination.map(|_| {
+                        if custom {
+                            t("自定义", "custom")
+                        } else {
+                            t("默认", "default")
+                        }
+                    }),
+                    cx,
+                ))
                 .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h(tokens.px("field-h"))
-                        .px(tokens.px("space-3"))
-                        .gap(tokens.px("space-2"))
-                        .bg(tokens.color("surface"))
-                        .border_1()
-                        .border_color(tokens.color("input-border"))
-                        .rounded(tokens.px("radius-sm"))
-                        .justify_between()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(tokens.px("text-md"))
-                                .when(root.is_none(), |d| d.text_color(muted))
-                                .child(
-                                    root.map(|p| p.to_string_lossy().to_string())
-                                        .unwrap_or_else(|| {
-                                            t("选择输入后确定", "Set after choosing the input")
-                                                .to_string()
-                                        }),
-                                ),
-                        )
-                        .when(root.is_some(), |d| {
-                            d.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(tokens.px("text-sm"))
-                                    .text_color(muted)
-                                    .child(if custom {
-                                        t("自定义", "custom")
-                                    } else {
-                                        t("默认", "default")
-                                    }),
-                            )
-                        }),
-                )
-                .child(
-                    Button::new("choose-output")
-                        .label(t("更改…", "Change…"))
-                        .outline()
-                        .large()
+                    crate::ui::outline_button("choose-output", t("更改…", "Change…"), false, cx)
                         .on_click(cx.listener(move |_, _, window, cx| {
                             let change = change.clone();
                             pick_folder(window, cx, move |this, path, _, cx| {
@@ -212,8 +194,8 @@ pub fn output_field<V: 'static>(
                         )
                     } else {
                         t(
-                            "默认放在输入文件夹旁边。",
-                            "By default next to the input folder.",
+                            "根据输入路径自动确定输出文件夹。",
+                            "The default folder follows the input path.",
                         )
                     },
                     Tone::Quiet,
@@ -236,21 +218,43 @@ pub fn segmented(
     id: &'static str,
     options: &[&'static str],
     selected: usize,
+    cx: &App,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> ButtonGroup {
-    ButtonGroup::new(id)
-        .outline()
-        .children(
-            options
-                .iter()
-                .enumerate()
-                .map(|(i, label)| Button::new((id, i)).label(*label).selected(i == selected)),
-        )
-        .on_click(move |selected: &Vec<usize>, window, cx| {
-            if let Some(&index) = selected.first() {
-                on_select(index, window, cx);
-            }
-        })
+) -> Div {
+    crate::ui::segmented(id, options, selected, false, cx, on_select)
+}
+
+pub fn rating_picker(
+    id: &'static str,
+    chosen: &std::collections::BTreeSet<u8>,
+    locked: bool,
+    cx: &App,
+    on_change: impl Fn(std::collections::BTreeSet<u8>, &mut App) + Clone + 'static,
+) -> Div {
+    let mut row = h_flex().gap(cx.tokens().px("space-3")).flex_wrap();
+    for rating in 1..=5 {
+        let mut next = chosen.clone();
+        let selected = next.remove(&rating);
+        if !selected {
+            next.insert(rating);
+        }
+        let change = on_change.clone();
+        row = row.child(crate::ui::checkbox(
+            (id, rating as usize),
+            rating.to_string(),
+            selected,
+            locked,
+            cx,
+            move |_, _, cx| change(next.clone(), cx),
+        ));
+    }
+    field(t("评分（可多选）", "Ratings (select any)"), cx)
+        .child(row)
+        .child(help_line(
+            t("不选则不限评分", "Leave empty for all ratings"),
+            Tone::Quiet,
+            cx,
+        ))
 }
 
 /// The path level picker (questions.md §2): the sample path as segments; every folder can be chosen, the file
@@ -286,12 +290,15 @@ pub fn level_picker<V: 'static>(
             .px(tokens.px("space-2"))
             .py(px(3.))
             .rounded(tokens.px("radius-sm"))
+            .font_medium()
             .child(name.clone());
         row = row.child(if level == 0 || level == last {
             chip.text_color(cx.theme().muted_foreground)
         } else if selected == Some(level) {
-            chip.bg(tokens.color("primary"))
-                .text_color(tokens.color("primary-foreground"))
+            chip.bg(tokens.color("segmented-active-bg"))
+                .border_1()
+                .border_color(tokens.color("accent"))
+                .text_color(tokens.color("segmented-active-fg"))
         } else {
             let on_select = on_select.clone();
             chip.bg(tokens.color("surface"))

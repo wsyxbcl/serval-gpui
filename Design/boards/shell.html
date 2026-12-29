@@ -29,15 +29,15 @@
           </div>
           <div class="field">
             <label>媒体类型</label>
-            <div class="choice-row"><span class="check on">图片</span><span class="check on">视频</span></div>
+            <div class="choice-row"><span class="check on">图片</span><span class="check on">视频</span><span class="check">读取 GPS 坐标</span></div>
           </div>
         </div>
 
         <div class="card">
           <div class="field">
             <label>输出位置</label>
-            <div class="path-input"><div class="input"><span class="value">/data/2024_spring_serval_output</span><span class="suffix">默认</span></div><span class="btn">更改…</span></div>
-            <div class="help">默认放在输入文件夹旁边，不会混进媒体文件夹。</div>
+            <div class="path-input"><div class="input"><span class="value">/data/2024_spring_serval_output/serval_observe</span><span class="suffix">默认</span></div><span class="btn">更改…</span></div>
+            <div class="help">根据输入路径自动确定输出文件夹。</div>
           </div>
           <div class="disclosure">▸ 高级选项</div>
         </div>
@@ -73,20 +73,21 @@
           </div>
           <div class="field">
             <label>媒体类型</label>
-            <div class="choice-row"><span class="check on">图片</span><span class="check on">视频</span></div>
+            <div class="choice-row"><span class="check on">图片</span><span class="check on">视频</span><span class="check">读取 GPS 坐标</span></div>
           </div>
         </div>
         <div class="card">
           <div class="field">
             <label>输出位置</label>
-            <div class="path-input"><div class="input"><span class="value">/data/2024_spring_serval_output</span><span class="suffix">默认</span></div><span class="btn">更改…</span></div>
+            <div class="path-input"><div class="input"><span class="value">/data/exports</span><span class="suffix">自定义</span></div><span class="btn">更改…</span></div>
+            <div class="help">结果写入你选择的文件夹。 <span class="link">恢复默认</span></div>
           </div>
         </div>
       </div></div>
       <div class="runbar">
         <div class="status">
           <div class="line"><span class="dot"></span><b>就绪</b>· 将读取 13,782 个文件</div>
-          <div class="cmd">serval observe -o /data/2024_spring_serval_output/serval_observe /data/2024_spring</div>
+          <div class="cmd">serval observe -o /data/exports /data/2024_spring</div>
         </div>
         <span class="btn ghost">复制命令</span>
         <span class="btn primary wide">运行 <span class="kbd">Ctrl+Enter</span></span>

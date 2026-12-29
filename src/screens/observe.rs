@@ -2,20 +2,23 @@
 
 use super::Plan;
 use super::form::{
-    FolderCount, Tone, accept_drop, card, count_folder, field, help_line, output_field, pick_folder,
+    FolderCount, Tone, accept_drop, card, count_folder, field, help_line, output_field,
+    pick_folder, segmented,
 };
 use crate::i18n::{count, t};
 use crate::output;
 use crate::theme::TokensExt;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use crate::ui;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 /// What Waxbill found in the input folder.
@@ -32,6 +35,8 @@ enum Found {
 pub struct ObserveForm {
     input: Entity<InputState>,
     read_sidecars: bool,
+    gps: bool,
+    pub supports_gps: bool,
     images: bool,
     videos: bool,
     found: Found,
@@ -40,7 +45,7 @@ pub struct ObserveForm {
     debug: bool,
     /// Species whose individual IDs win in images with several species (`--id-species`), remembered per folder.
     id_species: Vec<String>,
-    count_generation: usize,
+    cancel: Arc<AtomicBool>,
     /// Its command is running: the inputs are disabled (the app also blocks the mouse).
     pub locked: bool,
     pub supports_files_from: bool,
@@ -64,6 +69,8 @@ impl ObserveForm {
             input,
             // XMP sidecars by default: media metadata, videos especially, is read less reliably.
             read_sidecars: true,
+            gps: false,
+            supports_gps: false,
             images: true,
             videos: true,
             found: Found::Nothing,
@@ -71,7 +78,7 @@ impl ObserveForm {
             advanced: false,
             debug: false,
             id_species: Vec::new(),
-            count_generation: 0,
+            cancel: Arc::default(),
             locked: false,
             supports_files_from: false,
             _subscriptions: vec![subscription],
@@ -90,7 +97,7 @@ impl ObserveForm {
             input.set_value(path.to_string(), window, cx)
         });
         self.found = Found::Counted(found);
-        self.count_generation += 1; // no count runs for the example path
+        self.cancel.store(true, Ordering::Relaxed);
         cx.notify();
     }
 
@@ -99,6 +106,7 @@ impl ObserveForm {
         let flag = |b: bool| if b { "1" } else { "0" }.to_string();
         vec![
             ("xmp", flag(self.read_sidecars)),
+            ("gps", flag(self.gps)),
             ("images", flag(self.images)),
             ("videos", flag(self.videos)),
         ]
@@ -109,6 +117,7 @@ impl ObserveForm {
         let settings = cx.default_global::<crate::settings::Settings>().clone();
         let value = |field: &str| settings.form_value("observe", field);
         self.read_sidecars = value("xmp") != Some("0");
+        self.gps = value("gps") == Some("1");
         self.images = value("images") != Some("0");
         self.videos = value("videos") != Some("0");
     }
@@ -156,8 +165,9 @@ impl ObserveForm {
                 })
             })
             .unwrap_or_default();
-        self.count_generation += 1;
-        let generation = self.count_generation;
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::default();
+        let stop = self.cancel.clone();
         let Some(path) = self.input_path(cx) else {
             self.found = Found::Nothing;
             cx.notify();
@@ -169,17 +179,15 @@ impl ObserveForm {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
-            if !this
-                .update(cx, |this, _| this.count_generation == generation)
-                .unwrap_or(false)
-            {
+            if stop.load(Ordering::Relaxed) {
                 return;
             }
+            let worker_stop = stop.clone();
             let found = cx
                 .background_executor()
                 .spawn(async move {
                     if path.is_dir() {
-                        Found::Counted(count_folder(&path))
+                        Found::Counted(count_folder(&path, &worker_stop))
                     } else if csv_extension(&path) {
                         preview_list(&path).unwrap_or_else(Found::Invalid)
                     } else {
@@ -188,13 +196,24 @@ impl ObserveForm {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.count_generation == generation {
+                if !stop.load(Ordering::Relaxed) {
                     this.found = found;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        if locked {
+            self.cancel.store(true, Ordering::Relaxed);
+            if self.found == Found::Counting {
+                self.found = Found::Nothing;
+            }
+        }
+        cx.notify();
     }
 
     fn choose_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -222,10 +241,8 @@ impl ObserveForm {
         });
     }
 
-    fn output_root(&self, input: &Path) -> PathBuf {
-        self.custom_output
-            .clone()
-            .unwrap_or_else(|| output::default_root(input))
+    fn output_dir(&self, input: Option<&Path>) -> Option<PathBuf> {
+        output::destination(input, "observe", self.custom_output.as_deref())
     }
 
     pub fn plan(&self, cx: &App) -> Plan {
@@ -233,16 +250,14 @@ impl ObserveForm {
         let is_list =
             input.as_deref().is_some_and(csv_extension) && !matches!(self.found, Found::Counted(_));
         let mut args = vec!["observe".to_string()];
-        if let Some(input) = &input {
-            args.push("-o".into());
-            args.push(
-                output::command_dir(&self.output_root(input), "observe")
-                    .to_string_lossy()
-                    .into(),
-            );
+        if let Some(dir) = self.output_dir(input.as_deref()) {
+            args.extend(["-o".into(), dir.to_string_lossy().into()]);
         }
         if self.read_sidecars {
             args.push("-x".into());
+        }
+        if self.gps && self.supports_gps {
+            args.push("--gps".into());
         }
         if self.debug {
             args.push("--debug".into());
@@ -296,15 +311,7 @@ impl ObserveForm {
             }
             _ => Ok(String::new()),
         };
-        let cwd = input
-            .as_ref()
-            .map(|input| self.output_root(input))
-            .and_then(|root| {
-                root.ancestors()
-                    .find(|dir| dir.is_dir())
-                    .map(Path::to_path_buf)
-            })
-            .unwrap_or_else(std::env::temp_dir);
+        let cwd = output::working_dir(input.as_deref(), self.custom_output.as_deref());
         Plan { args, cwd, ready }
     }
 
@@ -350,85 +357,113 @@ impl ObserveForm {
 impl Render for ObserveForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens().clone();
-        let output_root = self.input_path(cx).map(|input| self.output_root(&input));
+        let output_dir = self.output_dir(self.input_path(cx).as_deref());
 
-        let input_card = card(cx)
-            .child(accept_drop(
-                field(t("媒体文件夹或 CSV 清单", "Media folder or CSV list"), cx)
-                    .child(
-                        h_flex()
-                            .gap(tokens.px("space-2"))
-                            .child(
-                                div().flex_1().child(
-                                    Input::new(&self.input)
-                                        .large()
-                                        .disabled(self.locked)
-                                        .bg(tokens.color("surface")),
+        let input_card =
+            card(cx)
+                .child(accept_drop(
+                    field(t("媒体文件夹或 CSV 清单", "Media folder or CSV list"), cx)
+                        .child(
+                            ui::field_row(cx)
+                                .child(div().flex_1().min_w_0().child(ui::text_input(
+                                    &self.input,
+                                    self.locked,
+                                    cx,
+                                )))
+                                .child(
+                                    ui::outline_button(
+                                        "choose-input",
+                                        t("文件夹…", "Folder…"),
+                                        self.locked,
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| this.choose_folder(window, cx),
+                                    )),
+                                )
+                                .child(
+                                    ui::outline_button("choose-list", "CSV…", self.locked, cx)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.choose_list(window, cx)
+                                        })),
                                 ),
-                            )
-                            .child(
-                                Button::new("choose-input")
-                                    .label(t("文件夹…", "Folder…"))
-                                    .outline()
-                                    .large()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.choose_folder(window, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new("choose-list")
-                                    .label("CSV…")
-                                    .outline()
-                                    .large()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.choose_list(window, cx)
-                                    })),
-                            ),
-                    )
-                    .children(self.found_line(cx)),
-                &self.input,
-                cx,
-            ))
-            .child(
-                field(t("读取来源", "Read from"), cx).child(
-                    RadioGroup::horizontal("source")
-                        .child(Radio::new("source-media").label(t("媒体文件", "Media files")))
-                        .child(Radio::new("source-xmp").label(t("XMP sidecar", "XMP sidecars")))
-                        .selected_index(Some(self.read_sidecars as usize))
-                        .on_click(cx.listener(|this, index: &usize, _, cx| {
-                            this.read_sidecars = *index == 1;
-                            cx.notify();
-                        })),
-                ),
-            )
-            .child(
-                field(t("媒体类型", "Media types"), cx).child(
-                    h_flex()
-                        .gap(tokens.px("space-5"))
-                        .child(
-                            Checkbox::new("images")
-                                .label(t("图片", "Images"))
-                                .checked(self.images)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.images = *checked;
-                                    cx.notify();
-                                })),
                         )
+                        .children(self.found_line(cx)),
+                    &self.input,
+                    cx,
+                ))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_start()
+                        .gap(tokens.px("space-6"))
+                        .child(field(t("读取来源", "Read from"), cx).child(h_flex().child(
+                            segmented(
+                                "observe-source",
+                                &[
+                                    t("媒体文件", "Media files"),
+                                    t("XMP sidecar", "XMP sidecars"),
+                                ],
+                                self.read_sidecars as usize,
+                                cx,
+                                {
+                                    let this = cx.entity().downgrade();
+                                    move |index, _, cx| {
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.read_sidecars = index == 1;
+                                            cx.notify();
+                                        });
+                                    }
+                                },
+                            ),
+                        )))
                         .child(
-                            Checkbox::new("videos")
-                                .label(t("视频", "Videos"))
-                                .checked(self.videos)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.videos = *checked;
-                                    cx.notify();
-                                })),
+                            field(t("包含内容", "Include"), cx).child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .gap(px(18.))
+                                    .child(ui::checkbox(
+                                        "images",
+                                        t("图片", "Images"),
+                                        self.images,
+                                        false,
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.images = !this.images;
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(ui::checkbox(
+                                        "videos",
+                                        t("视频", "Videos"),
+                                        self.videos,
+                                        false,
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.videos = !this.videos;
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .when(self.supports_gps, |row| {
+                                        row.child(ui::checkbox(
+                                            "observe-gps",
+                                            t("GPS 坐标", "GPS coordinates"),
+                                            self.gps,
+                                            false,
+                                            cx,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.gps = !this.gps;
+                                                cx.notify();
+                                            }),
+                                        ))
+                                    }),
+                            ),
                         ),
-                ),
-            );
+                );
 
         let output_card = card(cx)
             .child(output_field(
-                output_root.as_deref(),
+                output_dir.as_deref(),
                 self.custom_output.is_some(),
                 cx,
                 |this: &mut Self, path, cx| {
@@ -453,18 +488,20 @@ impl Render for ObserveForm {
                 card.child(
                     v_flex()
                         .gap(tokens.px("space-1"))
-                        .child(
-                            Checkbox::new("debug")
-                                .label(t("生成 debug 表格（raw.csv）", "Write the debug table (raw.csv)"))
-                                .checked(self.debug)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.debug = *checked;
-                                    cx.notify();
-                                })),
-                        )
+                        .child(ui::checkbox(
+                            "debug",
+                            t("生成 debug 表格（raw.csv）", "Write the debug table (raw.csv)"),
+                            self.debug,
+                            false,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.debug = !this.debug;
+                                cx.notify();
+                            }),
+                        ))
                         .child(help_line(
                             t(
-                                "包含位点和文件修改时间，可用于修正时间（xmp update --datetime）。",
+                                "包含布设和文件修改时间，可用于修正时间（xmp update --datetime）。",
                                 "Adds the deployment and file modification time, for fixing times (xmp update --datetime).",
                             ),
                             Tone::Quiet,
@@ -499,31 +536,13 @@ fn preview_list(path: &Path) -> Result<Found, String> {
 }
 
 fn count_list<R: std::io::Read>(mut reader: csv::Reader<R>, base: &Path) -> Result<Found, String> {
-    let headers = reader.headers().map_err(|err| err.to_string())?;
-    let mut seen = HashSet::new();
-    if let Some(name) = headers.iter().find(|name| !seen.insert(*name)) {
-        return Err(format!(
-            "{}: {name}",
-            t("清单列名重复", "Duplicate list column")
-        ));
-    }
-    let column = headers
-        .iter()
-        .position(|name| name == "path")
-        .ok_or_else(|| t("清单缺少 path 列", "the list needs a path column").to_string())?;
+    let column = crate::table::list_path_column(reader.headers().map_err(|err| err.to_string())?)?;
     let mut files = HashSet::new();
     let mut rows = 0;
     for record in reader.records() {
         let record = record.map_err(|err| err.to_string())?;
         rows += 1;
-        let file = record.get(column).unwrap_or_default();
-        if file.trim().is_empty() {
-            return Err(format!(
-                "{} {}",
-                t("path 为空，行号", "empty path at row"),
-                rows + 1
-            ));
-        }
+        let file = crate::table::list_path(&record, column, rows + 1)?;
         files.insert(base.join(file));
     }
     if files.is_empty() {

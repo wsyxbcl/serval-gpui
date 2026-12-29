@@ -2,8 +2,7 @@
 
 Proposal [W19](decisions.md); browse.md §2. The hosted Caracal cannot open a local file from its path. With the
 bridge, Waxbill serves the chosen table and the media it lists on the loopback address, and the link it opens
-tells Caracal where: the table and the media load without picking. Read-only; edits still return through an
-exported table and 应用表格到文件. Caracal is not bundled; Waxbill only serves files.
+tells Caracal where: the table and the media load without picking. Reading works with every bridge version. When Waxbill has a compatible Serval, Media can hand edits back for confirmation in Waxbill. Caracal is not bundled; Waxbill only serves files.
 
 Tested 2026-10-13: Edge on Windows with default settings asks once per site ("access devices on your local
 network"); after 允许, requests from caracal.hinature.cn reach 127.0.0.1.
@@ -47,7 +46,25 @@ https://caracal.hinature.cn/#<mode>&table=<path>&source=<base>
   development). Responses carry `Access-Control-Allow-Origin` for that origin, `Vary: Origin`,
   `Access-Control-Allow-Private-Network: true` on preflights, and expose `Content-Range`, `Content-Length`,
   `Accept-Ranges`.
-- Only GET; files outside the table are never served.
+- A writable session advertises `capabilities.batchWriteback: true` in `GET info`. Require the
+  `X-Caracal-View` response header on `GET table` for the active view. Loading a table indexes authorized paths
+  from the CSV without accessing sidecars. Reloading invalidates pending approvals for the previous view.
+- `POST apply` requires the session token, an allowed Origin and the current view header. Send up to 16 MiB
+  of JSON with `csv` (all observation rows of the edited files) and `fields` (media path to changed column
+  names). Allowed fields are species, individual and rating. Unknown files or fields and duplicate targets
+  invalidate the request. Empty edits cannot clear a field. A rating of zero removes the rating.
+- Waxbill resolves only submitted files and asks once on a temporary, read-only XMP Update page.
+  The page shows target values and file checks. It preserves the manual form. Cancel, navigation away,
+  revocation, a table reload or a five-minute approval timeout prevents a pending write. Busy requests fail.
+  Only native approval can start the child process. Once started, let the batch finish.
+- Waxbill rechecks target paths, then sends one JSON line per eligible sidecar to one
+  `serval xmp set --progress json --backup each` process. The approved fields replace the corresponding
+  values, including complete species and individual lists. No content snapshot or `expect` check is made.
+  Changes to the same fields from other software may be overwritten. Source CSVs remain unchanged.
+- `results[]` retains the original media key in `path`, with `status`, `code` and `detail`.
+  Applied codes are `written` and `already`. Retry codes include `invalid`, `missing`, `failed`, `cancelled`,
+  `conflict` and `unverified`. A missing or ambiguous receipt requires verification before retrying.
+  Keep edits made after submission pending. The previous eight-file limit applies only to older Waxbill builds.
 - Switching the bridge off in Settings ends every session at once (their tokens get 403), not only future links.
 - Eight worker threads answer all requests (a bound on what a slow NAS can pile up). `missing` runs one scan
   at a time, and an answer is reused for 10 seconds.
@@ -60,4 +77,4 @@ https://caracal.hinature.cn/#<mode>&table=<path>&source=<base>
 
 ## 5. Later (not v1)
 
-Edits sent back and written with `serval xmp set`; thumbnails from Waxbill; a session list in Settings.
+Thumbnails from Waxbill; a session list in Settings.
