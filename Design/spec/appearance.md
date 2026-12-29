@@ -10,7 +10,8 @@ Tokens: [`boards/tokens.css`](../boards/tokens.css). Proposal [W09](decisions.md
   (`--brand-bill` / `--accent: #c65050`) as the sole brand accent (selected sidebar indicator, active segmented
   controls, checkboxes, progress bar, focus ring, and scrollbars).
 - Status colours are separate from the accent: `--success`, `--warning`, `--danger`, each paired with a soft
-  fill for banners. All semantic foreground/background pairs are verified against WCAG 2.1 AA in `src/theme.rs`.
+  fill for banners. The token foreground/background pairs listed in `src/theme.rs` are verified against
+  WCAG 2.1 AA contrast thresholds.
 - Dark appearance: neutral charcoal (`--background: #161618`, `--surface: #1c1c1f`, `--sidebar: #111113`) with
   light ink primary (`--primary: #f4f4f5`) and lifted coral accent (`--accent: #e26a6a`). Appearance follows
   the system unless set in Settings.

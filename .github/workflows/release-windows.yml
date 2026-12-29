@@ -44,3 +44,4 @@ jobs:
         with:
           name: x86_64-pc-windows-msvc
           path: ${{ env.ASSET }}
+          if-no-files-found: error

@@ -45,11 +45,26 @@ jobs:
             exit 1
           fi
 
-          if is_draft=$(gh release view "${tag}" --json isDraft --jq '.isDraft' 2>/dev/null); then
-            if [ "${is_draft}" = "false" ]; then
+          set +e
+          api_out=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq '.draft' 2>&1)
+          api_status=$?
+          set -e
+
+          if [ "${api_status}" -eq 0 ]; then
+            if [ "${api_out}" = "false" ]; then
               echo "::error::Release '${tag}' is already published. Bump the version instead of reusing a published tag."
               exit 1
+            elif [ "${api_out}" = "true" ]; then
+              echo "Existing draft release found for ${tag}; continuing."
+            else
+              echo "::error::Unexpected release state for '${tag}': ${api_out}"
+              exit 1
             fi
+          elif grep -q "HTTP 404" <<< "${api_out}"; then
+            echo "No existing release for ${tag}; continuing."
+          else
+            echo "::error::Failed to query GitHub release '${tag}': ${api_out}"
+            exit 1
           fi
           echo "Preflight passed for ${tag} (Cargo.toml ${cargo_version})."
 
@@ -123,6 +138,7 @@ jobs:
         with:
           name: ${{ matrix.target }}
           path: ${{ env.ASSET }}
+          if-no-files-found: error
 
   draft-release:
     # Tags only: a draft to check before publishing.
@@ -138,31 +154,38 @@ jobs:
           path: archives
           merge-multiple: true
 
-      - name: Generate SHA-256 checksums
+      - name: Verify expected archives and generate SHA-256 checksums
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          files=(archives/*)
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::No release archives found."
+          ref="${GITHUB_REF_NAME}"
+          expected=(
+            "${BIN_NAME}-${ref}-x86_64-unknown-linux-gnu.tar.gz"
+            "${BIN_NAME}-${ref}-x86_64-apple-darwin.zip"
+            "${BIN_NAME}-${ref}-aarch64-apple-darwin.zip"
+            "${BIN_NAME}-${ref}-x86_64-pc-windows-msvc.zip"
+          )
+          missing=0
+          for asset in "${expected[@]}"; do
+            if [ ! -f "archives/${asset}" ]; then
+              echo "::error::Missing expected release archive: ${asset}"
+              missing=1
+            fi
+          done
+          if [ "${missing}" -ne 0 ]; then
+            echo "Found in archives/:"
+            ls -la archives/
             exit 1
           fi
           (
             cd archives
-            LC_ALL=C sha256sum -- * | sort -k2 > ../SHA256SUMS.txt
+            LC_ALL=C sha256sum -- "${expected[@]}" | sort -k2 > ../SHA256SUMS.txt
           )
           mv SHA256SUMS.txt archives/SHA256SUMS.txt
-
-          {
-            echo "## SHA-256 Checksums"
-            echo ""
-            echo "| File | SHA-256 |"
-            echo "| --- | --- |"
-            while read -r hash file; do
-              echo "| \`${file}\` | \`${hash}\` |"
-            done < archives/SHA256SUMS.txt
-          } > release-body.md
+          (
+            cd archives
+            sha256sum -c SHA256SUMS.txt
+          )
 
       - name: Create the draft release
         uses: softprops/action-gh-release@v2
@@ -170,5 +193,4 @@ jobs:
           draft: true
           # v2.0.0-beta.1 and the like are marked as pre-releases.
           prerelease: ${{ contains(github.ref_name, '-') }}
-          body_path: release-body.md
           files: archives/*

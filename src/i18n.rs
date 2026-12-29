@@ -76,7 +76,9 @@ mod tests {
         }
     }
 
-    /// Strip `#[cfg(test)]` tail and line comments while preserving string literals intact.
+    /// Strip the `#[cfg(test)]` tail and line comments while preserving UTF-8 string literals intact.
+    /// Scope: scans production code before the first `#[cfg(test)]` for `t(zh, en)` pairs and
+    /// `Language::English` match arms; it does not cover raw hardcoded strings that bypass `i18n`.
     fn production_source(raw: &str) -> String {
         let body = raw.split("#[cfg(test)]").next().unwrap_or(raw);
         let bytes = body.as_bytes();
@@ -87,16 +89,19 @@ mod tests {
             let b = bytes[i];
             if in_string {
                 if b == b'\\' && i + 1 < bytes.len() {
-                    out.push(b as char);
-                    out.push(bytes[i + 1] as char);
-                    i += 2;
+                    out.push('\\');
+                    i += 1;
+                    let escaped = body[i..].chars().next().unwrap();
+                    out.push(escaped);
+                    i += escaped.len_utf8();
                     continue;
                 }
                 if b == b'"' {
                     in_string = false;
                 }
-                out.push(b as char);
-                i += 1;
+                let ch = body[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
             } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
                 while i < bytes.len() && bytes[i] != b'\n' {
                     i += 1;
@@ -248,6 +253,64 @@ mod tests {
         (arms, literals)
     }
 
+    fn scan_source(rel: &str, raw: &str) -> (usize, usize, Vec<String>) {
+        let src = production_source(raw);
+        let mut violations = Vec::new();
+        let t_calls = extract_t_calls(&src);
+        let t_count = t_calls.len();
+
+        for (zh, en) in t_calls {
+            if zh.trim().is_empty() {
+                violations.push(format!("{rel}: empty Chinese text for English {en:?}"));
+            }
+            if en.trim().is_empty() {
+                violations.push(format!("{rel}: empty English text for Chinese {zh:?}"));
+            }
+            if en.chars().any(is_cjk_or_fullwidth) {
+                violations.push(format!("{rel}: CJK/fullwidth leaked in t() English {en:?}"));
+            }
+        }
+
+        let (arms, literals) = extract_english_arm_strings(&src);
+        for lit in literals {
+            if lit.chars().any(is_cjk_or_fullwidth) {
+                violations.push(format!(
+                    "{rel}: CJK/fullwidth leaked in Language::English arm {lit:?}"
+                ));
+            }
+        }
+
+        (t_count, arms, violations)
+    }
+
+    #[test]
+    fn scanner_catches_injected_chinese_leaks() {
+        let sample = r#"
+            fn demo(lang: Language) -> &'static str {
+                let _ok = t("中文", "Clean English");
+                let _leak_t = t("中文", "English残留");
+                let _leak_punct = t("中文", "hello，world");
+                let _leak_empty = t("中文", "   ");
+                match lang {
+                    Language::Chinese => "正常中文",
+                    Language::English => "English残留",
+                }
+            }
+        "#;
+        let (t_count, arms, violations) = scan_source("probe.rs", sample);
+        assert_eq!(t_count, 4);
+        assert_eq!(arms, 1);
+        assert_eq!(
+            violations.len(),
+            4,
+            "expected all 4 injected issues to be caught, got: {violations:?}"
+        );
+        assert!(violations.iter().any(|v| v.contains("t() English \"English残留\"")));
+        assert!(violations.iter().any(|v| v.contains("Language::English arm \"English残留\"")));
+        assert!(violations.iter().any(|v| v.contains("hello，world")));
+        assert!(violations.iter().any(|v| v.contains("empty English text")));
+    }
+
     #[test]
     fn english_translations_have_no_chinese_leaks() {
         let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -260,31 +323,11 @@ mod tests {
 
         for path in &files {
             let raw = fs::read_to_string(path).expect("read source file");
-            let src = production_source(&raw);
-            let rel = path.strip_prefix(&src_dir).unwrap_or(path).display();
-
-            for (zh, en) in extract_t_calls(&src) {
-                total_t += 1;
-                if zh.trim().is_empty() {
-                    violations.push(format!("{rel}: empty Chinese text for English {en:?}"));
-                }
-                if en.trim().is_empty() {
-                    violations.push(format!("{rel}: empty English text for Chinese {zh:?}"));
-                }
-                if en.chars().any(is_cjk_or_fullwidth) {
-                    violations.push(format!("{rel}: CJK/fullwidth leaked in t() English {en:?}"));
-                }
-            }
-
-            let (arms, literals) = extract_english_arm_strings(&src);
+            let rel = path.strip_prefix(&src_dir).unwrap_or(path).display().to_string();
+            let (t_count, arms, file_violations) = scan_source(&rel, &raw);
+            total_t += t_count;
             total_arms += arms;
-            for lit in literals {
-                if lit.chars().any(is_cjk_or_fullwidth) {
-                    violations.push(format!(
-                        "{rel}: CJK/fullwidth leaked in Language::English arm {lit:?}"
-                    ));
-                }
-            }
+            violations.extend(file_violations);
         }
 
         assert!(
